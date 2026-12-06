@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+DEFAULT_PROFILE = "esm2-150m"
 PROFILES = {
     "prostt5": dict(name="ProstT5", dimension=1024, size="5.64 GB", speed="1×"),
     "esm2-150m": dict(name="ESM-2 150M", dimension=640, size="595 MB", speed="≈8.5×"),
@@ -69,6 +70,13 @@ def available_profiles():
     return [dict(id=key, **value, installed=profile_available(root, key),
                  faiss=profile_available(root, key, require_m4=True))
             for key, value in PROFILES.items()]
+
+
+def default_installed_profile(profiles):
+    installed = [profile["id"] for profile in profiles if profile["installed"]]
+    if DEFAULT_PROFILE in installed:
+        return DEFAULT_PROFILE
+    return installed[0] if installed else None
 
 
 def verify_manifest(directory, filename, profile):

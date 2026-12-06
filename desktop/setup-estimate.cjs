@@ -37,7 +37,7 @@ async function esmProfileReady(root, profile) {
   }
   try {
     const manifest = await readFile(path.join(directory, 'manifest.json'), 'utf8').then(JSON.parse);
-    return await manifestReady('manifest.json') && await manifestReady('m4_manifest.json')
+    return await manifestReady('manifest.json')
       && (!manifest.prototypes_from_train || await manifestReady('train_manifest.json'));
   } catch {
     return false;
@@ -52,20 +52,17 @@ async function pendingEsmProfiles(root) {
 }
 
 async function downloadEstimate(paths, mode, platform = process.platform) {
-  const profile = path.join(paths.env.VYDRA_PROFILE_ROOT, 'prostt5');
   const model = paths.env.VYDRA_PROSTT5_PATH;
   const downloads = path.join(paths.cache, 'profile-downloads');
-  const [environmentReady, m4Ready, zstandardReady, pending] = await Promise.all([
+  const [environmentReady, zstandardReady, pending] = await Promise.all([
     Promise.all([exists(paths.python), readFile(paths.journal, 'utf8').then(JSON.parse).catch(() => ({}))])
       .then(([python, state]) => python && ['dependencies', 'ready'].includes(state.phase)),
-    Promise.all(['m4_manifest.json', 'm4_vectors.npy', 'm4_targets.npy', 'm4_classes.json']
-      .map(name => exists(path.join(profile, name)))).then(files => files.every(Boolean)),
     exists(path.join(paths.environment, ...(platform === 'win32' ? ['Lib'] : ['lib', 'python3.10']), 'site-packages', 'zstandard')),
     pendingEsmProfiles(paths.env.VYDRA_PROFILE_ROOT),
   ]);
 
   const dependencies = (environmentReady ? 0 : dependencyDownload[platform === 'win32' ? 'win32' : 'linux'][mode])
-    + (zstandardReady || (m4Ready && !pending.length) ? 0 : zstandardDownload);
+    + (zstandardReady || !pending.length ? 0 : zstandardDownload);
   const prostt5Files = Object.entries(assets.prostt5).map(([name, [bytes, digest]]) => {
     const fingerprint = createHash('sha1').update(name).digest('base64').replace(/\+/gu, '-').replace(/\//gu, '_');
     const partial = path.join(model, '.cache', 'huggingface', 'download', `${fingerprint}.${digest}.incomplete`);
@@ -88,12 +85,6 @@ async function downloadEstimate(paths, mode, platform = process.platform) {
     const file = path.join(paths.artifacts, name);
     return missingBytes(file, bytes, file + '.part');
   });
-  if (!m4Ready) {
-    assets.m4Parts.forEach(([bytes], index) => {
-      const file = path.join(downloads, `prostt5.tar.zst.part-${String(index).padStart(2,'0')}`);
-      banks.push(missingBytes(file, bytes, file + '.part'));
-    });
-  }
   const data = sumBytes(await Promise.all(banks));
   return { stages: { dependencies, models, data }, models: Object.fromEntries(profiles) };
 }

@@ -29,7 +29,8 @@ class CliReportTests(unittest.TestCase):
                 run_hierarchy=lambda embedding: {'path': ['cellular', 'bacteria'], 'confidences': {'M1': .9}},
             )
             with patch.object(cli, 'import_engine', return_value=engine), patch('folder_inputs.resolve_model_path', return_value=root / 'local-model'):
-                status = cli.main(['predict', '--fasta', str(fasta), '--format', 'csv', '--output', str(output)])
+                status = cli.main(['predict', '--fasta', str(fasta), '--m4-classifier', 'mlp',
+                                   '--format', 'csv', '--output', str(output)])
             self.assertEqual(status, 0)
             report_dir = root / 'informe_inferencia_predictions'
             self.assertTrue((report_dir / 'informe.html').is_file())

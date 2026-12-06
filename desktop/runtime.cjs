@@ -35,6 +35,7 @@ function layout(root, mode, resources) {
       HF_HUB_DOWNLOAD_TIMEOUT: '120',
       HF_HUB_ETAG_TIMEOUT: '60',
       HF_HUB_DISABLE_XET: '1',
+      VYDRA_MMSEQS: path.join(resources, 'mmseqs', 'bin', windows ? 'mmseqs.exe' : 'mmseqs'),
       VYDRA_PROFILE_ROOT: path.join(root, 'profiles'),
       VYDRA_DESKTOP_BANKS: artifacts,
       VYDRA_PROSTT5_PATH: path.join(root, 'models', 'prostt5-07a6547'),
@@ -85,7 +86,9 @@ async function ready(paths) {
       path.join(paths.artifacts, 'Non_Struct_prototype_bank.pt'),
       path.join(paths.env.VYDRA_PROSTT5_PATH, '.vydra-model-ready'),
       path.join(paths.env.VYDRA_PROSTT5_PATH, 'pytorch_model.bin'),
-      path.join(paths.env.VYDRA_PROFILE_ROOT, 'prostt5', 'm4_manifest.json'),
+      paths.env.VYDRA_MMSEQS,
+      path.join(paths.core, 'm4_reference', 'manifest.json'),
+      path.join(paths.core, 'm4_reference', 'm4-reference.zip'),
     ].map(file => access(file)));
     return (await pendingEsmProfiles(paths.env.VYDRA_PROFILE_ROOT)).length === 0;
   } catch {
@@ -214,8 +217,7 @@ async function prepare(root, mode, resources, log, { dependenciesOnly = false, s
   } else {
     mark('dependencies', 'working', 'Reusing the existing environment');
   }
-  const missingM4 = !await access(path.join(paths.env.VYDRA_PROFILE_ROOT, 'prostt5', 'm4_manifest.json')).then(() => true, () => false);
-  if (!dependenciesOnly && (missingM4 || (await pendingEsmProfiles(paths.env.VYDRA_PROFILE_ROOT)).length)) {
+  if (!dependenciesOnly && (await pendingEsmProfiles(paths.env.VYDRA_PROFILE_ROOT)).length) {
     mark('dependencies', 'working', 'Preparing the decompression library');
     await pip(['zstandard==0.25.0']);
   }

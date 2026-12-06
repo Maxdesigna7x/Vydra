@@ -10,9 +10,9 @@ Vydra analyzes **amino-acid sequences** in protein FASTA files. It distinguishes
 
 **Research software:** predictions and reference annotations support biological interpretation. They do not establish a query's species, host, or experimentally confirmed function.
 
-[Install](#install-once) · [Run the interface](#analyze-your-proteins) · [Read the results](#understand-the-results) · [Export proteins](#filter-and-export) · [Troubleshooting](#troubleshooting)
+[Download Vydra Desktop for Windows or Linux](https://github.com/Maxdesigna7x/Vydra/releases/latest) · [Install from source](#install-once) · [Run the interface](#analyze-your-proteins) · [Read the results](#understand-the-results) · [Export proteins](#filter-and-export) · [Troubleshooting](#troubleshooting)
 
-**Choose an embedding model:** ProstT5 (default), ESM‑2 8M, 35M or 150M. Select a profile in the GUI or use `vydra predict --model esm2-8m`. See [model sizes, GPU throughput and installation](docs/MODEL_PROFILES.md) for each profile and the M4 comparison.
+**Choose an embedding model.** The interface selects ESM‑2 150M when installed. You can also choose ProstT5, ESM‑2 8M, or ESM‑2 35M. The CLI defaults to ProstT5 and accepts `--model` to select a profile. See [model sizes, GPU throughput and installation](docs/MODEL_PROFILES.md) for each profile and the shared MMseqs2 M4 reference.
 
 ## What you receive
 
@@ -44,6 +44,8 @@ All inference runs on your computer. Internet access is needed only to obtain so
 
 ## Install once
 
+For Desktop, download the installer and follow its setup assistant. The steps below set up the standalone browser interface and CLI. [Desktop downloads](https://github.com/Maxdesigna7x/Vydra/releases/latest) · [Desktop setup guide](desktop/README.md)
+
 Open a terminal and clone the repository:
 
 ```bash
@@ -73,7 +75,7 @@ conda activate vydra
 
 </details>
 
-With that environment active, download the models and check the installation:
+Install MMseqs2 for the standalone workflow and make it available on PATH. With the Conda environment active, download the models and check the installation. [MMseqs2 setup](docs/MODEL_PROFILES.md#install-and-use)
 
 ```bash
 ./vydra download-artifacts
@@ -124,7 +126,7 @@ The report separates **model predictions**, **annotations of nearby references**
 - **Classification overview:** counts of predicted proteins at each step. Percentages use the corresponding parent category; they do not measure organism or virus abundance.
 - **Phage reference evidence:** five nearest prototypes from the predicted class, including other clusters as alternatives. The initial reference view shows a genus/family label only when all retrieved neighbors with that field agree. Open a protein's detail to see how many annotations are available and where they disagree.
 - **Cluster context:** a secondary view of the whole assigned cluster, which may be larger and more diverse than the local neighborhood.
-- **Eukaryotic-virus class context:** published group annotations, including representative accession, protein description, function category, and taxonomic context when available. The report can filter proteins by agreement between the two M4 classes.
+- **Eukaryotic-virus class context:** published group annotations, including representative accession, protein description, function category, and taxonomic context when available. The report can filter proteins by MMseqs2 hit status.
 - **Timing:** inference time and total processing time, including report generation when enabled; these are whole-run times, not per-protein timings.
 
 Three quantities must be read separately:

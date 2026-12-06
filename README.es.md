@@ -10,9 +10,9 @@ Vydra analiza **secuencias de aminoácidos** en archivos FASTA de proteínas. Di
 
 **Software de investigación:** las predicciones y anotaciones de referencia apoyan la interpretación biológica. No demuestran la especie, el hospedero ni una función experimentalmente confirmada de la proteína consultada.
 
-[Instalación](#instalar-una-vez) · [Usar la interfaz](#analizar-tus-proteínas) · [Leer los resultados](#entender-los-resultados) · [Exportar proteínas](#filtrar-y-exportar) · [Resolver problemas](#resolver-problemas)
+[Descargar Vydra Desktop para Windows o Linux](https://github.com/Maxdesigna7x/Vydra/releases/latest) · [Instalar desde el repositorio](#instalar-una-vez) · [Usar la interfaz](#analizar-tus-proteínas) · [Leer los resultados](#entender-los-resultados) · [Exportar proteínas](#filtrar-y-exportar) · [Resolver problemas](#resolver-problemas)
 
-**Elige un modelo de embeddings:** ProstT5 (predeterminado), ESM‑2 8M, 35M o 150M. Selecciona el modelo en la GUI o usa `vydra predict --model esm2-8m`. Consulta [tamaños, velocidad GPU e instalación de perfiles](docs/MODEL_PROFILES.md), incluida la comparación MLP y FAISS de M4.
+**Elige un modelo de embeddings.** La interfaz preselecciona ESM‑2 150M cuando está instalado. También puedes elegir ProstT5, ESM‑2 8M o ESM‑2 35M. La CLI usa ProstT5 por defecto y acepta `--model` para elegir un perfil. Consulta [tamaños, velocidad GPU e instalación de perfiles](docs/MODEL_PROFILES.md), incluida la referencia compartida de MMseqs2 para M4.
 
 ## Qué obtienes
 
@@ -44,6 +44,8 @@ Toda la inferencia se ejecuta en tu equipo. Solo hace falta internet para obtene
 
 ## Instalar una vez
 
+Para usar Desktop, descarga el instalador y sigue su asistente. Los pasos de abajo preparan la interfaz independiente en el navegador y la CLI. [Descargas de Desktop](https://github.com/Maxdesigna7x/Vydra/releases/latest) · [Guía de instalación de Desktop](desktop/README.md)
+
 Abre una terminal y clona el repositorio:
 
 ```bash
@@ -73,7 +75,7 @@ conda activate vydra
 
 </details>
 
-Con ese entorno activo, descarga los modelos y comprueba la instalación:
+Instala MMseqs2 para la versión independiente y comprueba que esté disponible en PATH. Con el entorno Conda activo, descarga los modelos y comprueba la instalación. [Configuración de MMseqs2](docs/MODEL_PROFILES.md#install-and-use)
 
 ```bash
 ./vydra download-artifacts
@@ -124,7 +126,7 @@ El informe separa **predicciones del modelo**, **anotaciones de referencias cerc
 - **Classification overview:** conteos de proteínas predichas en cada etapa. Los porcentajes usan la categoría padre correspondiente; no representan abundancia de organismos o virus.
 - **Phage reference evidence:** cinco prototipos cercanos de la clase predicha, incluidos otros clusters como alternativas. La vista inicial muestra género/familia solo si todos los vecinos con ese campo coinciden. Abre el detalle de una proteína para ver cuántas anotaciones hay y dónde discrepan.
 - **Cluster context:** vista secundaria del cluster asignado completo, que puede ser mayor y más diverso que el vecindario cercano.
-- **Contexto de clase de virus eucariotas:** anotaciones publicadas del grupo, con accesión representativa, descripción, categoría funcional y contexto taxonómico cuando existe. El informe permite filtrar las proteínas según coincidan las dos clases predichas en M4.
+- **Contexto de clase de virus eucariotas:** anotaciones publicadas del grupo, con accesión representativa, descripción, categoría funcional y contexto taxonómico cuando existe. El informe permite filtrar las proteínas según el resultado de MMseqs2.
 - **Tiempos:** inferencia y procesamiento total, incluida la generación del informe cuando está activa; son tiempos de toda la corrida, no de cada proteína.
 
 Hay tres cantidades que se deben interpretar por separado:

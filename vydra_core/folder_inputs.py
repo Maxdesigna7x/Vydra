@@ -271,6 +271,8 @@ def new_stats() -> dict[str, Any]:
         "cellular_eukaryota": 0,
         "viral_phage": 0,
         "viral_eukaryota": 0,
+        "m4_hits": 0,
+        "m4_no_hit": 0,
         "m4_compared": 0,
         "m4_agree": 0,
         "m4_disagree": 0,
@@ -285,6 +287,9 @@ def new_stats() -> dict[str, Any]:
 
 
 def add_result(stats: dict[str, Any], row: dict[str, Any]) -> None:
+    m4_status = row.get("m4_mmseqs", {}).get("status")
+    stats["m4_hits"] += int(m4_status == "best_hit")
+    stats["m4_no_hit"] += int(m4_status == "no_alignment_returned")
     agreement = row.get("m4_comparison", {}).get("agreement")
     if agreement in ("agree", "disagree"):
         stats["m4_compared"] += 1
@@ -391,7 +396,7 @@ def postprocess(raw_jsonl: Path, output_root: Path, manifest: list[dict[str, Any
     summary_fields = [
         "source_relative_path", "source_folder", "source_file", "sequences", "cellular", "viral",
         "cellular_bacteria", "cellular_archaea", "cellular_eukaryota", "viral_phage", "viral_eukaryota",
-        "m4_compared", "m4_agree", "m4_disagree",
+        "m4_hits", "m4_no_hit", "m4_compared", "m4_agree", "m4_disagree",
         "phage_structural", "phage_non_structural", "cluster_assigned", "chunked",
         "mean_original_length_aa", "max_original_length_aa", "mean_confidence_M1",
     ]

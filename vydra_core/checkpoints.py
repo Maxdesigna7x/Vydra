@@ -114,6 +114,14 @@ LEGACY_RUNTIME_HASHES = {
 }
 
 
+# Desktop 0.3.7 reports use the same legacy predictions.
+DESKTOP_037_RUNTIME = {
+    'engine.py': '54af2351a4595b8ed35dd4bee5feeebe6ceeb9664dee1fe4a36f962d430d2fb6',
+    'vydra_cli.py': '844feb588578426c876f0a7d45732a6586e9653a278711ef717be60182ed95e3',
+    'checkpoints.py': '14d875f6ddd4da447e568f1cd21239dd0522752fdd24da5c2d86cc5097f96bda',
+}
+
+
 def compatible_identity(saved, current):
     if saved == current:
         return True
@@ -135,8 +143,10 @@ def compatible_identity(saved, current):
     if old_assets.keys() != new_assets.keys():
         return False
     return all(value == new_assets[path] or (
-        current.get('classifier') != 'both' and Path(path).parent == runtime
-        and value in LEGACY_RUNTIME_HASHES.get(Path(path).name, ())
+        Path(path).parent == runtime and current.get('classifier') != 'mmseqs2' and (
+            value == DESKTOP_037_RUNTIME.get(Path(path).name)
+            or (current.get('classifier') != 'both' and value in LEGACY_RUNTIME_HASHES.get(Path(path).name, ()))
+        )
     ) for path, value in old_assets.items())
 
 

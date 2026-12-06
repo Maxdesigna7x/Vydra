@@ -111,6 +111,7 @@ def run(path):
         args._storage_report = state["report"]
         args._progress_callback = progress
         args._chunk_progress_callback = chunk_progress
+        args._classification_stage_callback = lambda stage: update(stage=stage, processed=None, phase_rate=None)
         args._storage_callback = lambda value: update(storage_estimate=value)
         update(stage='Loading models and generating embeddings', processed=None)
         command_predict(args)
@@ -128,6 +129,7 @@ def run(path):
             'inference_seconds': inference_seconds,
             'profile_artifacts': engine_metadata.get('profile_artifacts'),
             'classifier_artifacts': engine_metadata.get('classifier_artifacts'),
+            'm4_hits': engine_metadata.get('m4_hits', 0), 'm4_no_hit': engine_metadata.get('m4_no_hit', 0),
             'original_sequences_path': str(output / 'original_sequences.jsonl'),
         }
         write_json(output / 'metadata_inferencia.json', metadata)

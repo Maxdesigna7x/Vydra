@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, unquote
 from folder_inputs import INPUT_EXTENSIONS, write_json
-from model_profiles import available_profiles
+from model_profiles import available_profiles, default_installed_profile
 
 BASE = Path(__file__).resolve().parent
 ACTIVE = {'starting', 'running', 'cancelling'}
@@ -153,13 +153,13 @@ class RunManager:
         device = values.get('device', 'auto')
         if device not in ('auto', 'cuda', 'cpu'):
             raise ValueError('Unknown device.')
-        profile = values.get('model') or 'prostt5'
-        classifier = legacy_classifier or 'both'
         available = {item['id']: item for item in available_profiles()}
+        profile = values.get('model') or default_installed_profile(available.values())
+        classifier = legacy_classifier or 'mmseqs2'
         if profile not in available or not available[profile]['installed']:
             raise ValueError('Install the selected model profile before starting.')
-        if classifier not in ('both', 'mlp', 'faiss') or (classifier != 'mlp' and not available[profile]['faiss']):
-            raise ValueError('Install the FAISS M4 bank for the selected model to compare MLP and FAISS.')
+        if classifier not in ('mmseqs2', 'both', 'mlp', 'faiss') or (classifier in ('both', 'faiss') and not available[profile]['faiss']):
+            raise ValueError('The legacy run requires its original FAISS M4 bank.')
         batch = values.get('batch_size')
         if batch not in (None, ''):
             try:
@@ -257,6 +257,7 @@ class RunManager:
             if not state or state['status'] not in ('cancelled', 'failed', 'interrupted'):
                 raise ValueError('Only an interrupted, cancelled or failed run can be resumed.')
             values = {key: state.get(key) for key in ('mode', 'input', 'output', 'device', 'offline', 'report', 'batch_size', 'model', 'classifier')}
+            values['model'] = values['model'] or 'prostt5'
             values['resume'] = True
             return self.start(values, legacy_classifier=state.get('classifier') or 'mlp')
 
@@ -392,8 +393,10 @@ def make_server(manager, port=0):
             request = urlsplit(self.path)
             try:
                 if request.path == '/api/config':
+                    models = available_profiles()
                     config = {'token': token, 'home': str(Path.home()), 'cwd': str(Path.cwd()),
-                              'python': sys.executable, 'windows': os.name == 'nt', 'models': available_profiles()}
+                              'python': sys.executable, 'windows': os.name == 'nt', 'models': models,
+                              'default_model': default_installed_profile(models)}
                     if desktop_mode := os.environ.get('VYDRA_DESKTOP_MODE'):
                         config['desktop'] = {'mode': desktop_mode, 'windows': os.name == 'nt'}
                     return self.send(200, config)

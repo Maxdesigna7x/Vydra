@@ -85,17 +85,35 @@ def import_engine(device_name: str, offline: bool):
     return engine
 
 
-def rows_from_records(engine, records, embeddings, progress_callback=None, checkpoint=None) -> list[dict[str, Any]]:
+def rows_from_records(engine, records, embeddings, progress_callback=None, checkpoint=None,
+                      *, m4=None, originals=(), stage_callback=None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = checkpoint.predictions() if checkpoint else []
     saved = len(rows)
     if progress_callback:
         progress_callback(saved, len(records))
+    routes, hits = [], {}
+    if m4 and saved < len(records):
+        engine.release_prost_t5()
+        if stage_callback:
+            stage_callback("Routing proteins with M1 and M3")
+        eprint("Routing proteins with M1 and M3...")
+        routes = [engine.route_m4(embeddings[index]) for index in range(saved, len(records))]
+        euk = {index: originals[index][1] for index, route in enumerate(routes, saved)
+               if route.get(MODEL_NAMES[2], (None,))[0] == "eukariota"}
+        if euk:
+            if stage_callback:
+                stage_callback("Searching the M4 reference with MMseqs2")
+            eprint(f"Searching {len(euk):,} eukaryotic viral protein(s) against the local M4 reference...")
+            hits = m4.search(euk)
+    first_unsaved = saved
     for index, (record, embedding) in enumerate(zip(records, embeddings), 1):
-        if index <= saved:
+        if index <= first_unsaved:
             if rows[index - 1]["seq_id"] != record.seq_id:
                 raise ValueError("Checkpoint record order differs")
             continue
-        prediction = engine.run_hierarchy(embedding)
+        prediction = (engine.run_hierarchy(embedding, routed=routes[index - first_unsaved - 1],
+                                           m4_hit=hits.get(index - 1))
+                      if m4 else engine.run_hierarchy(embedding))
         rows.append(
             {
                 "seq_id": record.seq_id,
@@ -230,9 +248,13 @@ def _command_predict(args, stack):
             identity.update(model_profile=profile_id, classifier=classifier,
                             profile_artifacts=engine.active_profile.manifest,
                             classifier_artifacts=engine.active_profile.train_manifest)
+        if m4:
+            m4_source = BASE_DIR / 'm4_mmseqs.py'
+            identity['assets'][str(m4_source)] = sha256_file(m4_source)
+            identity['classifier_artifacts'] = m4.metadata
         identity['configuration'] = {name: getattr(args, name, None) for name in
             ('batch_size', 'max_batch_size', 'memory_fraction', 'reserve_memory_gb', 'length_bin')}
-        identity['environment'] = {key: value for key, value in os.environ.items() if key.startswith('VYDRA_') and key != 'VYDRA_PROSTT5_PATH'}
+        identity['environment'] = {key: value for key, value in os.environ.items() if key.startswith('VYDRA_') and key not in ('VYDRA_PROSTT5_PATH', 'VYDRA_MMSEQS')}
         if args.output and Path(args.output).parent.resolve() != Path(directory).parent.resolve():
             check_space(Path(args.output).parent, estimate['estimated_results_bytes'] + estimate['report_allowance_bytes'] + estimate['reserve_bytes'])
         estimate_callback = getattr(args, "_storage_callback", None)
@@ -267,7 +289,13 @@ def _command_predict(args, stack):
         identity_file = Path(directory) / "identity.json"
         if identity_file.is_file():
             classifier = json.loads(identity_file.read_text(encoding="utf-8")).get("classifier", "mlp")
-    classifier = classifier or "both"
+    classifier = classifier or ("mlp" if args.embedding else "mmseqs2")
+    if args.embedding and classifier == "mmseqs2":
+        raise ValueError("MMseqs2 M4 requires protein sequences. Use FASTA input or select a legacy M4 classifier.")
+    m4 = None
+    if classifier == "mmseqs2":
+        from m4_mmseqs import M4Classifier
+        m4 = M4Classifier()
     if args.embedding and profile_id != "prostt5":
         raise ValueError("Precomputed embeddings are currently supported only with the legacy ProstT5 profile")
     if hasattr(engine, "configure_profile"):
@@ -319,12 +347,14 @@ def _command_predict(args, stack):
             )
 
     eprint(f"Classifying {len(records)} record(s): MLP routing (M4: {classifier.upper()}) on {engine.device}..." if args.language == 'en' else f"Clasificando {len(records)} registro(s): ruta MLP (M4: {classifier.upper()}) en {engine.device}...")
-    with contextlib.redirect_stdout(sys.stderr):
-        rows = rows_from_records(engine, records, embeddings, getattr(args, "_progress_callback", None), checkpoint)
-    source = args.fasta or args.embedding
     originals = list(original_records(text)) if not args.embedding else []
-    if originals and len(originals) != len(rows):
+    if not args.embedding and len(originals) != len(records):
         raise ValueError('Original FASTA records do not match inference records')
+    with contextlib.redirect_stdout(sys.stderr):
+        rows = rows_from_records(engine, records, embeddings, getattr(args, "_progress_callback", None),
+                                 checkpoint, m4=m4, originals=originals,
+                                 stage_callback=getattr(args, "_classification_stage_callback", None))
+    source = args.fasta or args.embedding
     id_counts = {}
     for row in rows:
         id_counts[row['seq_id']] = id_counts.get(row['seq_id'], 0) + 1
@@ -345,11 +375,14 @@ def _command_predict(args, stack):
         row['run_inference_seconds'] = inference_seconds
         row.update(model_profile=profile_id, classifier=classifier, m4_classifier=classifier)
     comparison = [row.get("m4_comparison", {}).get("agreement") for row in rows]
+    m4_statuses = [row.get("m4_mmseqs", {}).get("status") for row in rows]
     runtime_profile = getattr(engine, 'active_profile', None)
     timing = {'started_at': started_at, 'inference_seconds': inference_seconds,
               'model_profile': profile_id, 'classifier': classifier, 'm4_classifier': classifier,
               'profile_artifacts': runtime_profile.manifest if runtime_profile else None,
-              'classifier_artifacts': runtime_profile.train_manifest if runtime_profile and classifier in ("faiss", "both") else None,
+              'classifier_artifacts': m4.metadata if m4 else runtime_profile.train_manifest if runtime_profile else None,
+              'm4_hits': m4_statuses.count('best_hit'),
+              'm4_no_hit': m4_statuses.count('no_alignment_returned'),
               'resumed': bool(getattr(args, 'resume', False)),
               'checkpoint_dir': str(checkpoint.directory) if checkpoint else None,
               'm4_compared': sum(value in ('agree', 'disagree') for value in comparison),
@@ -417,6 +450,13 @@ def command_doctor(args: argparse.Namespace) -> int:
     problems = 0
     print("Vydra CLI - installation check\n" if english else "Vydra CLI - diagnostico\n")
     print(f"Package: {BASE_DIR}" if english else f"Paquete: {BASE_DIR}")
+
+    try:
+        from m4_mmseqs import M4Classifier
+        print(f"[OK] MMseqs2 M4: {M4Classifier().metadata['mmseqs_version']}")
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"[{missing}] MMseqs2 M4: {exc}")
+        problems += 1
 
     for module in ("torch", "transformers", "sentencepiece", "faiss", "numpy", "pandas"):
         found = importlib.util.find_spec(module) is not None
@@ -578,8 +618,8 @@ def build_parser(language='en') -> argparse.ArgumentParser:
     from model_profiles import PROFILES
     predict.add_argument("--model", choices=tuple(PROFILES), default="prostt5",
                          help="embedding model profile (default: ProstT5)")
-    predict.add_argument("--m4-classifier", "--classifier", dest="classifier", choices=("both", "mlp", "faiss"), default=None,
-                         help="M4 methods (default: both; single methods for legacy runs)")
+    predict.add_argument("--m4-classifier", "--classifier", dest="classifier", choices=("mmseqs2", "both", "mlp", "faiss"), default=None,
+                         help="M4 method (default: MMseqs2 for sequences, MLP for precomputed embeddings)")
     predict.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto", help="dispositivo para ProstT5, MLP y FAISS; auto usa GPU compatible o CPU")
     predict.add_argument("--offline", action="store_true", help="prohibir descargas y usar solo archivos locales")
     predict.add_argument("--batch-size", type=int, help="batch fijo inicial; por defecto se calcula automaticamente")
@@ -625,7 +665,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
-    except (OSError, ValueError, RuntimeError, ImportError) as exc:
+    except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
         eprint(f"Error: {exc}")
         return 2
     except KeyboardInterrupt:

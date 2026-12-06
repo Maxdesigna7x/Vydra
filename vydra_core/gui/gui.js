@@ -134,8 +134,8 @@ Object.entries(tips).forEach(([id,tip])=>{const element=$(id);if(!element)return
 window.addEventListener('resize',hideTip);document.addEventListener('keydown',e=>{if(e.key==='Escape')hideTip()});
 function updateClassifier() {
   const selected = config.models.find(model => model.id === $('model').value);
-  $('model-note').textContent = !selected?.faiss
-    ? 'Install the FAISS M4 bank for this embedding model before starting.'
+  $('model-note').textContent = !selected?.installed
+    ? 'Install this embedding model before starting.'
     : $('device').value === 'cpu'
     ? 'No comparable CPU speed measurements. Listed speeds are for the RTX 3060.'
     : 'Encoder speed on RTX 3060 at full batches, 75–1022 aa. Speed varies with length and hardware.';
@@ -146,12 +146,11 @@ $('brand-icon').onerror = event => { event.currentTarget.hidden = true; };
 
 (async()=>{try{config=await api('/api/config');
   $('model').replaceChildren(...config.models.map(model => {
-    const option = new Option(`${model.name} · ${model.size} · ${model.speed}${model.installed?(model.faiss?'':' · M4 bank missing'):' · not installed'}`, model.id);
-    option.disabled = !model.installed || !model.faiss;
+    const option = new Option(`${model.name} · ${model.size} · ${model.speed}${model.installed?'':' · not installed'}`, model.id);
+    option.disabled = !model.installed;
     return option;
   }));
-  const firstAvailable = [...$('model').options].find(option => !option.disabled);
-  if (firstAvailable) $('model').value = firstAvailable.value;
+  $('model').value = config.default_model ?? '';
   runQueue.mount(config);
   $('offline').checked = false;
   const device = $('device');

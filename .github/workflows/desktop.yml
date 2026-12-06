@@ -57,6 +57,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run stage
+      - run: python smoke-mmseqs.py
       - run: npm run make -- --arch=x64
       - name: Open the packaged setup window on Linux
         if: runner.os == 'Linux'
@@ -99,6 +100,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
       - run: node stage.cjs
       - name: Check dependencies without models or a GPU
         run: node check-dependencies.cjs "${{ runner.temp }}/Vydra data" "${{ matrix.device }}"

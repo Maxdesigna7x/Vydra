@@ -966,12 +966,22 @@ def retrieve_reference_neighbors(emb: np.ndarray, class_name: str, bank: dict[st
     return neighbors
 
 
+def route_m4(emb: np.ndarray) -> dict:
+    """Route an embedding with the original M1/M3 classifiers."""
+    m1, _, m3, *_ = MODEL_NAMES
+    steps = {m1: predict_step(m1, emb)}
+    if steps[m1][0] == "viral":
+        steps[m3] = predict_step(m3, emb)
+    return steps
+
+
 @serialized_inference
-def run_hierarchy(emb: np.ndarray) -> dict:
+def run_hierarchy(emb: np.ndarray, *, routed=None, m4_hit=None) -> dict:
     release_prost_t5()
 
     def step(name):
-        return predict_step(name, emb)
+        return routed[name] if routed is not None and name in routed else predict_step(name, emb)
+
     m1, c1 = step("M1_L1_viral_vs_cellular")
     path = [m1]
     confidences = {"M1": c1}
@@ -985,6 +995,7 @@ def run_hierarchy(emb: np.ndarray) -> dict:
     cluster_annotation = empty_annotation()
     viral_euk_metadata = empty_viral_euk_class_metadata()
     comparison = {}
+    m4_mmseqs = {}
 
     if m1 == "cellular":
         m2, c2 = step("M2_cellular_3_clases")
@@ -995,19 +1006,26 @@ def run_hierarchy(emb: np.ndarray) -> dict:
         path.append(m3)
         confidences["M3"] = c3
         if m3 == "eukariota":
-            m4, c4 = step("M4_viral_euk_978_clases")
-            if active_profile is not None and active_profile.classifier == "both":
-                faiss_class, faiss_score = active_profile.predict_m4(normalize_embedding(emb))
-                comparison = {
-                    "mlp_class": m4,
-                    "mlp_softmax": c4,
-                    "faiss_class": faiss_class,
-                    "faiss_cosine": faiss_score,
-                    "agreement": "agree" if m4 == faiss_class else "disagree",
-                }
-            path.append(m4)
-            confidences["M4"] = c4
-            viral_euk_metadata = get_viral_euk_class_metadata(m4)
+            if routed is not None:
+                m4_mmseqs = m4_hit or {"status": "no_alignment_returned"}
+                if m4_hit:
+                    m4 = m4_hit["class_id"]
+                    path.append(m4)
+                    viral_euk_metadata = get_viral_euk_class_metadata(m4)
+            else:
+                m4, c4 = step("M4_viral_euk_978_clases")
+                if active_profile is not None and active_profile.classifier == "both":
+                    faiss_class, faiss_score = active_profile.predict_m4(normalize_embedding(emb))
+                    comparison = {
+                        "mlp_class": m4,
+                        "mlp_softmax": c4,
+                        "faiss_class": faiss_class,
+                        "faiss_cosine": faiss_score,
+                        "agreement": "agree" if m4 == faiss_class else "disagree",
+                    }
+                path.append(m4)
+                confidences["M4"] = c4
+                viral_euk_metadata = get_viral_euk_class_metadata(m4)
         elif m3 == "phage":
             m5, c5 = step("M5_phage_structural_vs_non")
             path.append(m5)
@@ -1053,6 +1071,7 @@ def run_hierarchy(emb: np.ndarray) -> dict:
         "cluster_biological_label": biological_label(cluster_annotation),
         "viral_euk_class_metadata": viral_euk_metadata,
         "m4_comparison": comparison,
+        **({"m4_mmseqs": m4_mmseqs} if m4_mmseqs else {}),
     }
 
 

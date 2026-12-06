@@ -4,6 +4,11 @@
 
 - Added selectable ProstT5, ESM‑2 8M, 35M and 150M profiles, profile-specific MLP and FAISS classification, and reference evidence from the frozen phage groups.
 
+## Desktop 0.3.9
+
+- New tasks select ESM‑2 150M by default. M4 uses MMseqs2.
+- Windows and Linux installers include MMseqs2 and the shared M4 reference. Setup verifies the packaged dependency and prepares all four model profiles.
+- Desktop downloads the compact ESM‑2 profile archives and shows model package sizes and remaining downloads in the setup assistant.
 
 ## 0.4.0 — 2026-10-13
 

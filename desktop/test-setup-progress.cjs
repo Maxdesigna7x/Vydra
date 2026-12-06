@@ -69,8 +69,7 @@ test('the location estimate adjusts for the device, saved packages, and partial 
     const esm = Object.values(assets.esmProfiles).flatMap(profile => profile.parts);
     const weights = Object.values(assets.prostt5);
     assert.equal(fresh.models, [...weights, ...esm].reduce((sum, [bytes]) => sum + bytes, 0));
-    assert.equal(fresh.data, Object.values(assets.referenceBanks).reduce((sum, bytes) => sum + bytes, 0)
-      + assets.m4Parts.reduce((sum, [bytes]) => sum + bytes, 0));
+    assert.equal(fresh.data, Object.values(assets.referenceBanks).reduce((sum, bytes) => sum + bytes, 0));
 
     await Promise.all([path.dirname(cpu.python), path.dirname(cpu.journal), cpu.artifacts]
       .map(folder => mkdir(folder, { recursive: true })));

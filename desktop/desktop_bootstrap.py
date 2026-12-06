@@ -19,9 +19,9 @@ with Path(__file__).with_name("setup-assets.json").open(encoding="utf-8") as str
     SETUP_ASSETS = json.load(stream)
 
 BANK_SIZES = SETUP_ASSETS["referenceBanks"]
-M4_PARTS = SETUP_ASSETS["m4Parts"]
 PROSTT5_FILES = SETUP_ASSETS["prostt5"]
 ESM_PROFILES = SETUP_ASSETS["esmProfiles"]
+ESM_PROFILE_RELEASE = SETUP_ASSETS["esmProfileRelease"]
 
 
 def setup_event(stage, phase, item, **metrics):
@@ -115,14 +115,12 @@ def download_stage(stage, items, completed=0):
 
 
 def archive_items(root, profile, parts):
-    from profile_install import RELEASE
-
     cache = root.parent / "cache" / "profile-downloads"
     cache.mkdir(parents=True, exist_ok=True)
     items = []
     for index, (size, digest) in enumerate(parts):
         name = f"{profile}.tar.zst.part-{index:02d}"
-        items.append((f"{RELEASE}/{name}", cache / name, size, digest))
+        items.append((f"{ESM_PROFILE_RELEASE}/{name}", cache / name, size, digest))
     return items
 
 
@@ -143,7 +141,7 @@ def pending_model_archives(root):
         destination = root / profile
         if not destination.exists():
             pending[profile] = archive_items(root, profile, assets["parts"])
-        elif not profile_available(root, profile, require_m4=True):
+        elif not profile_available(root, profile, require_m4=False):
             raise ValueError(f"Incomplete model profile at {destination}. Move it aside to install a verified copy.")
     return pending
 
@@ -152,39 +150,23 @@ def install_profile_archive(root, profile, items, limit):
     from profile_install import install_archive
 
     parts = [target for _, target, _, _ in items]
-    install_archive(profile, root, parts, limit)
+    install_archive(profile, root, parts, limit, include_m4=False)
     for part in parts:
         part.unlink()
 
 
 def prepare_data():
-    from model_profiles import profile_root, verify_manifest
+    from m4_mmseqs import M4Classifier
     from vydra_cli import BANKS_DIR, DOWNLOADABLE_ARTIFACTS, RELEASE_BASE_URL
 
-    setup_event("data", "working", "Looking for ProstT5 embedding banks in the data folder")
+    setup_event("data", "working", "Verifying the bundled MMseqs2 M4 reference")
+    M4Classifier()
+
+    setup_event("data", "working", "Looking for the structural and non-structural phage banks")
     BANKS_DIR.mkdir(parents=True, exist_ok=True)
     items = [(f"{RELEASE_BASE_URL}/{name}", BANKS_DIR / name, BANK_SIZES[name], digest)
              for name, digest in DOWNLOADABLE_ARTIFACTS.items()]
-
-    root = profile_root()
-    destination = root / "prostt5"
-    if destination.exists():
-        download_stage("data", items)
-        setup_event("data", "working", "Verifying the installed ProstT5 M4 bank")
-        verify_manifest(destination, "m4_manifest.json", "prostt5")
-        return
-
-    root.mkdir(parents=True, exist_ok=True)
-    m4_items = archive_items(root, "prostt5", M4_PARTS)
-    items.extend(m4_items)
-    limit = 1024**3
-    required = limit + missing_download_bytes(items)
-    if shutil.disk_usage(root).free < required:
-        raise OSError(f"The embedding banks require {required:,} free bytes in {root}.")
-
     download_stage("data", items)
-    setup_event("data", "working", "Extracting and verifying the ProstT5 M4 bank")
-    install_profile_archive(root, "prostt5", m4_items, limit)
 
 
 def activate_model_profiles(root, pending):
@@ -193,12 +175,11 @@ def activate_model_profiles(root, pending):
     for profile, assets in ESM_PROFILES.items():
         label = profile.replace("esm2-", "ESM-2 ").upper()
         if profile in pending:
-            setup_event("data", "working", f"Installing {label} and verifying its three embedding banks")
+            setup_event("data", "working", f"Installing {label} and verifying its phage banks")
             install_profile_archive(root, profile, pending[profile], assets["extractedBytes"] + 1024**2)
         else:
             setup_event("data", "working", f"Verifying the installed {label} profile")
             verify_manifest(root / profile, "manifest.json", profile)
-            verify_manifest(root / profile, "m4_manifest.json", profile)
 
 
 def verify_dependencies(mode, check_gpu):

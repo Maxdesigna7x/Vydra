@@ -1,8 +1,9 @@
-const { spawn } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const { access, mkdtemp, realpath, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
+const { promisify } = require('node:util');
 
 async function evaluate(target, expression) {
   const socket = new WebSocket(target);
@@ -31,7 +32,12 @@ async function smoke() {
   const resources = path.join(path.dirname(await realpath(executable)), 'resources', 'resources');
   const tools = process.platform === 'win32' ? 'micromamba.exe' : 'micromamba';
   await Promise.all([tools, 'requirements.txt', 'desktop_bootstrap.py', 'setup-assets.json', 'micromamba-LICENSE.txt', 'vydra.png',
-    path.join('vydra_core', 'gui', 'index.html')].map(file => access(path.join(resources, file))));
+    path.join('vydra_core', 'gui', 'index.html'), path.join('vydra_core', 'm4_reference', 'manifest.json'),
+    path.join('vydra_core', 'm4_reference', 'm4-reference.zip')].map(file => access(path.join(resources, file))));
+  const mmseqs = path.join(resources, 'mmseqs', 'bin', process.platform === 'win32' ? 'mmseqs.exe' : 'mmseqs');
+  const { stdout } = await promisify(execFile)(mmseqs, ['version'], { timeout: 30_000, windowsHide: true });
+  if (!stdout.trim()) throw new Error('The installed MMseqs2 executable did not report its version.');
+  console.log(`Installed MMseqs2 version ${stdout.trim()}`);
   const isolated = await mkdtemp(path.join(tmpdir(), 'vydra-window-'));
   const args = ['--setup', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${isolated}`];
   const child = spawn(executable, args,

@@ -6,7 +6,7 @@ los resultados se eligen en cada análisis. Usa **Back** para volver del
 archivo de texto al informe o **Home** para regresar a la lista de corridas.
 
 **New task** abre las opciones de modelo, entrada, salida y
-dispositivo. Desktop ejecuta una corrida a la vez y atiende las tareas
+dispositivo, con ESM‑2 150M preseleccionado. Desktop ejecuta una corrida a la vez y atiende las tareas
 pendientes en el orden en que se añadieron. Las tareas en cola se guardan al
 cerrar Vydra y continúan al abrir la misma carpeta de datos. La tarea activa
 se detiene al cerrar. Si dejó un checkpoint, puedes reanudarla desde sus
@@ -28,11 +28,12 @@ necesita conexión y espacio libre en la carpeta seleccionada. Reserva unos
 44 GiB para una instalación NVIDIA de Linux, incluido el caché de paquetes. Después de la
 preparación se puede ejecutar cualquiera de los cuatro modelos sin conexión.
 
-Las proteínas que llegan a M4 se clasifican con MLP y FAISS. La tarjeta
-completada muestra cuántas predicciones coinciden. En el informe, usa
-**Proteins → M4 agreement** para ver únicamente coincidencias o discrepancias
-y descargar esa selección. Las dos clases y puntuaciones se guardan en los
-resultados por secuencia.
+Los instaladores de Windows y Linux incluyen MMseqs2 y la referencia para M4.
+El asistente verifica ambos durante la preparación. M4 se ejecuta en CPU.
+La tarjeta completada indica cuántas proteínas
+recibieron una clase. En el informe, **Proteins → M4 result** permite filtrar
+asignaciones y casos sin alineamiento. El detalle guarda la referencia,
+bitscore, E-value, identidad y cobertura.
 
 Para conectar un cliente de IA, usa **Vydra → Copy MCP configuration…**.
 Selecciona las carpetas de datos que el cliente podrá usar. Las tareas que
@@ -108,9 +109,9 @@ puedes seguir usando tu entorno local y volver a buscar más tarde.
 El asistente organiza la preparación en tres etapas. **Dependencies** reúne
 el entorno base, las bibliotecas de Python y la comprobación del dispositivo.
 **Models** descarga ProstT5 y los tres paquetes ESM‑2. Cada paquete ESM‑2
-ya contiene el encoder, las cabezas MLP y los bancos propios de fagos
-estructurales, fagos no estructurales y M4. **Data** descarga los bancos de
-ProstT5 e instala y verifica los bancos de los paquetes ESM‑2. Al cambiar de ubicación o dispositivo, se indica
+contiene el encoder, las cabezas MLP y los bancos de fagos estructurales y
+no estructurales. **Data** descarga los bancos de fagos de ProstT5, instala
+los de ESM‑2 y verifica la referencia de MMseqs2 incluida con el instalador. Al cambiar de ubicación o dispositivo, se indica
 el tamaño total y por etapa de la descarga pendiente. La tabla de modelos muestra el tamaño completo y la descarga restante para cada perfil. La estimación descuenta
 los archivos completos y las descargas parciales detectadas. El espacio
 recomendado para una instalación nueva se muestra aparte. Durante una
@@ -136,9 +137,6 @@ carpeta de datos y el estado de la etapa en `app/<versión-del-entorno>/setup-<m
 - Si se interrumpió ProstT5, se conservan los parciales mantenidos por
   Hugging Face en `models/prostt5-07a6547/`. Los dos bancos y ProstT5 se
   comparten entre los modos de esa misma carpeta.
-- El banco FAISS de M4 de ProstT5 (≈710 MiB comprimidos) se descarga una vez.
-  Los parciales quedan en `cache/profile-downloads/`. El banco verificado
-  queda en `profiles/prostt5/` y se reutiliza al cambiar de versión o modo.
 - Si ya tienes estos archivos de las revisiones publicadas, puedes copiarlos
   al directorio correspondiente antes de preparar la app. El asistente verifica
   los bancos, el peso y el tokenizer antes de aceptarlos. Si hay un error
@@ -153,7 +151,7 @@ carpeta de datos y el estado de la etapa en `app/<versión-del-entorno>/setup-<m
 - Base de Vydra `76e36d0`. Implementado el lanzador, el asistente, las dos
   configuraciones de dispositivo y el workflow de construcción y borrador.
 - La preparación crea un catálogo local con ProstT5 y los tres perfiles ESM‑2.
-  Cada modelo aparece disponible cuando está instalado con su banco M4.
+  Cada modelo aparece disponible cuando se instala con sus bancos de fagos.
 - [Matriz inicial de arranque](https://github.com/Maxdesigna7x/Vydra/actions/runs/44594050844).
   Se generaron ambos instaladores y se importaron las dependencias CPU y CUDA
   de ambos sistemas en una carpeta con espacios. Abrió el asistente instalado

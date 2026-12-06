@@ -22,7 +22,8 @@ TOOLS = [
             'properties': {
                 'input': {'type': 'string', 'description': 'Absolute path to a FASTA file or folder.'},
                 'output': {'type': 'string', 'description': 'Absolute path to a new or empty results folder.'},
-                'model': {'type': 'string', 'enum': list(PROFILES), 'default': 'prostt5'},
+                'model': {'type': 'string', 'enum': list(PROFILES),
+                          'description': 'Uses ESM-2 150M when installed if omitted.'},
                 'device': {'type': 'string', 'enum': ['auto', 'cuda', 'cpu'], 'default': 'auto'},
                 'report': {'type': 'boolean', 'default': True},
                 'batch_size': {'type': 'integer', 'minimum': 1},

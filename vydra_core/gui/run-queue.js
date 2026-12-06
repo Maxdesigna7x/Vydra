@@ -12,9 +12,14 @@ window.createVydraRunQueue = ({ selectRun, showReport }) => {
   const completed = run => ['complete', 'completed'].includes(run.status);
   const name = path => path?.split(/[\\/]/).filter(Boolean).at(-1) || '—';
   const model = run => modelNames.get(run.model || 'prostt5') || run.model || 'ProstT5';
-  const method = run => run.classifier === 'both' ? 'MLP + FAISS' : (run.classifier || 'mlp').toUpperCase();
-  function comparison(run) {
+  const method = run => ({ both: 'MLP + FAISS', mmseqs2: 'MMseqs2' })[run.classifier]
+    || (run.classifier || 'mlp').toUpperCase();
+  function m4Summary(run) {
     const counts = run.result?.overall;
+    if (run.classifier === 'mmseqs2' && counts) {
+      const total = (counts.m4_hits || 0) + (counts.m4_no_hit || 0);
+      return total ? ` · ${counts.m4_hits}/${total} assigned` : '';
+    }
     return counts?.m4_compared ? ` · ${counts.m4_agree}/${counts.m4_compared} match` : '';
   }
   const date = run => run.created_at ? new Date(run.created_at).toLocaleString('en-US', {
@@ -141,7 +146,7 @@ window.createVydraRunQueue = ({ selectRun, showReport }) => {
     const now = Date.now() / 1000;
     const rows = ordered.map(run => ({
       run, title: name(run.input), state: describe(run, positions.get(run.id)), created: date(run), live: liveProgress(run, now),
-      summary: `${model(run)} · M4: ${method(run)}${comparison(run)} · ${device(run)} · Output: ${name(run.output)}`,
+      summary: `${model(run)} · M4: ${method(run)}${m4Summary(run)} · ${device(run)} · Output: ${name(run.output)}`,
     }));
     const signature = JSON.stringify(rows.map(({run, title, state, summary, created, live}) =>
       [run.id, run.input, run.output, run.status, run.report_path, title, live ? null : state, summary, created]));
@@ -161,7 +166,7 @@ window.createVydraRunQueue = ({ selectRun, showReport }) => {
 
   function showDetails(run) {
     $('run-title').textContent = name(run.input);
-    $('run-parameters').textContent = `${model(run)} · M4: ${method(run)}${comparison(run)} · ${device(run)}`;
+    $('run-parameters').textContent = `${model(run)} · M4: ${method(run)}${m4Summary(run)} · ${device(run)}`;
     $('run-input').textContent = run.input || '—';
     $('run-date').textContent = run.created_at ? new Date(run.created_at).toLocaleString('en-US') : '';
   }

@@ -42,7 +42,7 @@ The local workflow writes complete CSV/JSONL predictions, a sequence manifest, e
 
 ### Which references support a phage prediction?
 
-Open the protein's detail to inspect up to five nearest prototypes from its predicted class, with individual annotations, cosine similarities, and cluster IDs. They may belong to different clusters. The assigned cluster summary remains secondary context; its representative may differ from the nearest prototype. The eukaryotic-virus branch displays its published M4 class dictionary without FAISS retrieval.
+Open the protein's detail to inspect up to five nearest prototypes from its predicted class, with individual annotations, cosine similarities, and cluster IDs. They may belong to different clusters. The assigned cluster summary remains secondary context; its representative may differ from the nearest prototype. The eukaryotic-virus branch displays the published M4 class dictionary and the best MMseqs2 alignment when available.
 
 ### What does hypothetical protein mean?
 

@@ -57,7 +57,7 @@ class McpQueueTests(unittest.TestCase):
                 self.assertEqual(len(replies[2]['tools']), 3)
                 submitted = json.loads(replies[3]['content'][0]['text'])
                 self.assertEqual(submitted['status'], 'queued')
-                self.assertEqual(manager.run(submitted['run_id'])['classifier'], 'both')
+                self.assertEqual(manager.run(submitted['run_id'])['classifier'], 'mmseqs2')
                 self.assertTrue(replies[4]['isError'])
                 observed = json.loads(replies[5]['content'][0]['text'])
                 self.assertEqual(observed['run_id'], existing['id'])

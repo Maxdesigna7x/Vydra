@@ -56,6 +56,7 @@ staging.replace(state_path)
 
     def test_fifo_and_output_reservation(self):
         first = self.submit('first')
+        self.assertEqual(first['model'], 'prostt5')
         second = self.submit('second')
         third = self.submit('third')
         self.assertEqual(first['status'], 'starting')
@@ -70,6 +71,18 @@ staging.replace(state_path)
         self.wait_for(third['id'], 'starting')
         self.release('third')
         self.wait_for(third['id'], 'completed')
+
+    def test_new_tasks_prefer_esm2_150m_with_mmseqs2(self):
+        with patch('local_gui.available_profiles', return_value=[
+            {'id': 'prostt5', 'installed': True, 'faiss': True},
+            {'id': 'esm2-150m', 'installed': True, 'faiss': False},
+        ]):
+            run = self.submit('new')
+            self.assertEqual(run['model'], 'esm2-150m')
+            self.assertEqual(run['classifier'], 'mmseqs2')
+            explicit = self.manager.start(dict(mode='file', input=str(self.source),
+                                               output=str(self.root / 'explicit'), model='prostt5'))
+            self.assertEqual(explicit['model'], 'prostt5')
 
     def test_cancellation_and_restart_preserve_the_queue(self):
         first = self.submit('first')
