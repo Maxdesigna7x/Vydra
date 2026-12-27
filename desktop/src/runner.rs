@@ -1,8 +1,13 @@
+use gtk::prelude::*;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tauri::{State, WebviewWindow};
 use vydra_engine::cascade::VydraCascadeEngine;
 use vydra_engine::device::{query_cuda_vram, DeviceMode};
 use vydra_engine::encoder::{EncoderKind, OnnxEncoder};
@@ -10,6 +15,133 @@ use vydra_engine::fasta::{parse_fasta_file, SequenceRecord};
 use vydra_engine::report_html::{write_interactive_report, ReportMetadata};
 
 const FASTA_EXTS: [&str; 6] = ["faa", "fasta", "fa", "fas", "fna", "ffn"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DesktopRun {
+    pub id: String,
+    pub filename: String,
+    pub input_path: String,
+    pub output_dir: String,
+    pub report_path: Option<String>,
+    pub model: String,
+    pub device: String,
+    pub status: String,
+    pub sequences: usize,
+    pub elapsed_seconds: Option<f64>,
+    pub error: Option<String>,
+    pub created_at: u64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateRunInput {
+    pub fasta: Option<String>,
+    pub input_path: Option<String>,
+    pub filename: Option<String>,
+    pub output_dir: Option<String>,
+    #[serde(default = "default_model")]
+    pub model: String,
+    #[serde(default = "default_device")]
+    pub device: String,
+}
+
+fn default_model() -> String {
+    "esm2-150m".to_string()
+}
+fn default_device() -> String {
+    "auto".to_string()
+}
+
+pub struct DesktopQueue {
+    pub runs_root: PathBuf,
+    pub runs: Mutex<Vec<DesktopRun>>,
+    pub queue: Mutex<VecDeque<String>>,
+    pub wake: Condvar,
+}
+
+impl DesktopQueue {
+    pub fn open() -> Self {
+        let runs_root = home_dir().join(".local/share/vydra/desktop-runs");
+        let _ = fs::create_dir_all(&runs_root);
+        let mut existing = Vec::new();
+        if let Ok(entries) = fs::read_dir(&runs_root) {
+            for entry in entries.flatten() {
+                let meta_path = entry.path().join("run.json");
+                if let Ok(raw) = fs::read_to_string(&meta_path) {
+                    if let Ok(mut rec) = serde_json::from_str::<DesktopRun>(&raw) {
+                        if rec.status == "running" || rec.status == "queued" {
+                            rec.status = "interrupted".to_string();
+                            save_run_meta(&runs_root, &rec);
+                        }
+                        existing.push(rec);
+                    }
+                }
+            }
+        }
+        existing.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Self {
+            runs_root,
+            runs: Mutex::new(existing),
+            queue: Mutex::new(VecDeque::new()),
+            wake: Condvar::new(),
+        }
+    }
+
+    pub fn execute_one(&self, run_id: &str) {
+        let rec_opt = {
+            let mut runs = self.runs.lock().unwrap();
+            if let Some(r) = runs.iter_mut().find(|r| r.id == run_id) {
+                r.status = "running".to_string();
+                save_run_meta(&self.runs_root, r);
+                Some(r.clone())
+            } else {
+                None
+            }
+        };
+        let Some(rec) = rec_opt else { return };
+
+        let t0 = Instant::now();
+        let outcome = run_real_job(
+            Path::new(&rec.input_path),
+            Path::new(&rec.output_dir),
+            &rec.model,
+            &rec.device,
+        );
+
+        let mut runs = self.runs.lock().unwrap();
+        if let Some(r) = runs.iter_mut().find(|r| r.id == run_id) {
+            match outcome {
+                Ok((html_path, secs, count)) => {
+                    r.status = "completed".to_string();
+                    r.sequences = count;
+                    r.elapsed_seconds = Some(secs);
+                    r.report_path = Some(html_path.to_string_lossy().into_owned());
+                    r.error = None;
+                }
+                Err(err) => {
+                    r.status = "failed".to_string();
+                    r.elapsed_seconds = Some(t0.elapsed().as_secs_f64());
+                    r.error = Some(err);
+                }
+            }
+            save_run_meta(&self.runs_root, r);
+        }
+    }
+}
+
+fn save_run_meta(runs_root: &Path, rec: &DesktopRun) {
+    let dir = runs_root.join(&rec.id);
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(raw) = serde_json::to_string_pretty(rec) {
+        let _ = fs::write(dir.join("run.json"), raw);
+    }
+}
+
+fn now_epoch() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
 
 fn home_dir() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
@@ -36,7 +168,7 @@ pub fn resolve_onnx_dir(model: &str) -> Result<PathBuf, String> {
 
     find_first_existing(&candidates).ok_or_else(|| {
         format!(
-            "ONNX model profile '{}' not found. Export or install it under ~/.local/share/vydra/onnx/{}",
+            "ONNX model profile '{}' not found under ~/.local/share/vydra/onnx/{}",
             profile, profile
         )
     })
@@ -57,7 +189,7 @@ pub fn resolve_artifacts_dir() -> Result<PathBuf, String> {
             return Ok(c.clone());
         }
     }
-    Err("vydra_metadata.sqlite not found in VYDRA_ARTIFACTS_DIR or ~/.local/share/vydra/artifacts".to_string())
+    Err("vydra_metadata.sqlite not found in ~/.local/share/vydra/artifacts".to_string())
 }
 
 pub fn resolve_m4_reference_dir() -> Option<PathBuf> {
@@ -164,11 +296,7 @@ pub fn run_real_job(
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "vydra-run".to_string());
-    let started_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        .to_string();
+    let started_at = now_epoch().to_string();
     let html_path = write_interactive_report(
         &preds,
         &records,
@@ -187,32 +315,229 @@ pub fn run_real_job(
 }
 
 #[tauri::command]
-pub fn open_scientific_report(path: String) -> Result<(), String> {
-    let p = Path::new(&path);
-    if !p.is_file() {
-        return Err(format!("Report file not found: {}", path));
+pub fn list_runs(state: State<Arc<DesktopQueue>>) -> Vec<DesktopRun> {
+    state.runs.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn create_run(
+    state: State<Arc<DesktopQueue>>,
+    req: CreateRunInput,
+) -> Result<DesktopRun, String> {
+    let ts = now_epoch();
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_millis();
+    let id = format!("run_{}_{}", ts, ms);
+    let run_meta_dir = state.runs_root.join(&id);
+    fs::create_dir_all(&run_meta_dir).map_err(|e| e.to_string())?;
+
+    let (input_path, filename) = if let Some(ref p) = req.input_path {
+        let pb = PathBuf::from(p);
+        if !pb.exists() {
+            return Err(format!("Selected input does not exist: {}", p));
+        }
+        let name = req
+            .filename
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| pb.file_name().map(|s| s.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "input.fasta".to_string());
+        (p.clone(), name)
+    } else if let Some(ref fasta_text) = req.fasta {
+        if fasta_text.trim().is_empty() {
+            return Err("FASTA input is empty.".to_string());
+        }
+        let saved = run_meta_dir.join("input.fasta");
+        fs::write(&saved, fasta_text).map_err(|e| e.to_string())?;
+        let name = req
+            .filename
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "pasted.fasta".to_string());
+        (saved.to_string_lossy().into_owned(), name)
+    } else {
+        return Err("Provide a FASTA file, folder, or pasted sequences.".to_string());
+    };
+
+    let output_dir = req
+        .output_dir
+        .filter(|s| !s.trim().is_empty())
+        .map(|base| PathBuf::from(base).join(&id))
+        .unwrap_or_else(|| run_meta_dir.clone());
+
+    let rec = DesktopRun {
+        id: id.clone(),
+        filename,
+        input_path,
+        output_dir: output_dir.to_string_lossy().into_owned(),
+        report_path: None,
+        model: req.model,
+        device: req.device,
+        status: "queued".to_string(),
+        sequences: 0,
+        elapsed_seconds: None,
+        error: None,
+        created_at: ts,
+    };
+    save_run_meta(&state.runs_root, &rec);
+    state.runs.lock().unwrap().insert(0, rec.clone());
+    state.queue.lock().unwrap().push_back(id);
+    state.wake.notify_one();
+    Ok(rec)
+}
+
+#[tauri::command]
+pub fn delete_run(state: State<Arc<DesktopQueue>>, id: String) -> Result<(), String> {
+    if id.is_empty() || id.contains('/') || id.contains("..") {
+        return Err("Invalid run id".to_string());
     }
+    let mut runs = state.runs.lock().unwrap();
+    if let Some(pos) = runs.iter().position(|r| r.id == id) {
+        if runs[pos].status == "running" || runs[pos].status == "queued" {
+            return Err("Cannot delete an active run".to_string());
+        }
+        runs.remove(pos);
+        let _ = fs::remove_dir_all(state.runs_root.join(&id));
+        Ok(())
+    } else {
+        Err("Run not found".to_string())
+    }
+}
+
+fn open_with_system(target: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let mut cmd = {
         let mut c = std::process::Command::new("xdg-open");
-        c.arg(&path);
+        c.arg(target);
         c
     };
     #[cfg(target_os = "macos")]
     let mut cmd = {
         let mut c = std::process::Command::new("open");
-        c.arg(&path);
+        c.arg(target);
         c
     };
     #[cfg(target_os = "windows")]
     let mut cmd = {
         let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", "", &path]);
+        c.args(["/C", "start", "", target]);
         c
     };
     cmd.spawn()
         .map(|_| ())
-        .map_err(|e| format!("Could not open report in browser: {}", e))
+        .map_err(|e| format!("Could not open {}: {}", target, e))
+}
+
+#[tauri::command]
+pub fn open_scientific_report(path: String) -> Result<(), String> {
+    if !Path::new(&path).is_file() {
+        return Err(format!("Report file not found: {}", path));
+    }
+    open_with_system(&path)
+}
+
+#[tauri::command]
+pub fn open_folder(path: String) -> Result<(), String> {
+    if !Path::new(&path).is_dir() {
+        return Err(format!("Folder not found: {}", path));
+    }
+    open_with_system(&path)
+}
+
+#[tauri::command]
+pub fn pick_fasta_file(window: WebviewWindow) -> Result<Option<String>, String> {
+    let parent = window.gtk_window().map_err(|e| e.to_string())?;
+    let dialog = gtk::FileChooserNative::new(
+        Some("Select protein FASTA file"),
+        Some(&parent),
+        gtk::FileChooserAction::Open,
+        Some("Select"),
+        Some("Cancel"),
+    );
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("Protein FASTA (*.faa, *.fasta, *.fa, *.fas)"));
+    for pat in ["*.faa", "*.fasta", "*.fa", "*.fas", "*.fna", "*.txt"] {
+        filter.add_pattern(pat);
+    }
+    dialog.add_filter(filter);
+    let all = gtk::FileFilter::new();
+    all.set_name(Some("All files"));
+    all.add_pattern("*");
+    dialog.add_filter(all);
+    let out = if dialog.run() == gtk::ResponseType::Accept {
+        dialog.filename().map(|p| p.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    dialog.destroy();
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn pick_fasta_folder(window: WebviewWindow) -> Result<Option<String>, String> {
+    let parent = window.gtk_window().map_err(|e| e.to_string())?;
+    let dialog = gtk::FileChooserNative::new(
+        Some("Select folder containing FASTA files"),
+        Some(&parent),
+        gtk::FileChooserAction::SelectFolder,
+        Some("Select"),
+        Some("Cancel"),
+    );
+    let out = if dialog.run() == gtk::ResponseType::Accept {
+        dialog.filename().map(|p| p.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    dialog.destroy();
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn pick_output_folder(window: WebviewWindow) -> Result<Option<String>, String> {
+    let parent = window.gtk_window().map_err(|e| e.to_string())?;
+    let dialog = gtk::FileChooserNative::new(
+        Some("Select output folder"),
+        Some(&parent),
+        gtk::FileChooserAction::SelectFolder,
+        Some("Select"),
+        Some("Cancel"),
+    );
+    let out = if dialog.run() == gtk::ResponseType::Accept {
+        dialog.filename().map(|p| p.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    dialog.destroy();
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn pick_and_open_report(window: WebviewWindow) -> Result<bool, String> {
+    let parent = window.gtk_window().map_err(|e| e.to_string())?;
+    let dialog = gtk::FileChooserNative::new(
+        Some("Open Vydra interactive report (informe.html)"),
+        Some(&parent),
+        gtk::FileChooserAction::Open,
+        Some("Open"),
+        Some("Cancel"),
+    );
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some("HTML report (*.html)"));
+    filter.add_pattern("*.html");
+    dialog.add_filter(filter);
+    let chosen = if dialog.run() == gtk::ResponseType::Accept {
+        dialog.filename().map(|p| p.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+    dialog.destroy();
+    if let Some(path) = chosen {
+        open_scientific_report(path)?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[tauri::command]

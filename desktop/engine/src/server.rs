@@ -14,7 +14,7 @@ use vydra_engine::encoder::{EncoderKind, OnnxEncoder};
 use vydra_engine::fasta::parse_fasta_file;
 use vydra_engine::report_html::{write_interactive_report, ReportMetadata};
 
-const WEB_UI_HTML: &str = include_str!("../assets/web_ui.html");
+const WEB_UI_HTML: &str = include_str!("../assets/vydra_ui.html");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RunRecord {
@@ -330,6 +330,27 @@ fn main() {
             state.queue.lock().unwrap().push_back(id.clone());
             state.wake.notify_one();
             let _ = req.respond(json_response(202, &json!({"id": id, "status": "queued", "report_url": format!("/reports/{}/informe.html", rec.id)})));
+            continue;
+        }
+
+        if method == Method::Delete && url.starts_with("/api/runs/") {
+            let id = &url["/api/runs/".len()..];
+            if id.is_empty() || id.contains('/') || id.contains("..") {
+                let _ = req.respond(json_response(400, &json!({"error": "Invalid run id"})));
+                continue;
+            }
+            let mut runs = state.runs.lock().unwrap();
+            if let Some(pos) = runs.iter().position(|r| r.id == id) {
+                if runs[pos].status == "running" || runs[pos].status == "queued" {
+                    let _ = req.respond(json_response(409, &json!({"error": "Cannot delete an active run"})));
+                    continue;
+                }
+                runs.remove(pos);
+                let _ = fs::remove_dir_all(state.data_dir.join(id));
+                let _ = req.respond(json_response(200, &json!({"deleted": id})));
+            } else {
+                let _ = req.respond(json_response(404, &json!({"error": "Run not found"})));
+            }
             continue;
         }
 

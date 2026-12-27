@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vydra</title>
+<style>
+:root{
+  --bg:#141414;
+  --surface:#1b1b1b;
+  --surface-2:#222222;
+  --border:#2a2a2a;
+  --border-strong:#3a3a3a;
+  --text:#ededed;
+  --muted:#8f8f8f;
+  --accent:#f2f2f2;
+  --accent-ink:#141414;
+  --ok:#4ade80;
+  --run:#60a5fa;
+  --wait:#fbbf24;
+  --err:#f87171;
+  --radius:10px;
+  --font:system-ui,-apple-system,Segoe UI,Roboto,Inter,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+:root[data-theme="light"]{
+  --bg:#f6f6f5;
+  --surface:#ffffff;
+  --surface-2:#f1f1ef;
+  --border:#e4e4e1;
+  --border-strong:#cfcfcb;
+  --text:#161616;
+  --muted:#686865;
+  --accent:#161616;
+  --accent-ink:#ffffff;
+  --ok:#16a34a;
+  --run:#2563eb;
+  --wait:#d97706;
+  --err:#dc2626;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--text);
+  font:14px/1.5 var(--font);
+  -webkit-font-smoothing:antialiased;
+}
+.shell{
+  max-width:1200px;
+  margin:0 auto;
+  padding:24px 24px 40px;
+}
+header{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:16px;
+  padding-bottom:20px;
+  border-bottom:1px solid var(--border);
+  margin-bottom:24px;
+}
+.brand{display:flex;flex-direction:column;gap:4px;min-width:0}
+.brand-row{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-0.02em}
+.mode-tag{
+  font-size:11px;
+  color:var(--muted);
+  border:1px solid var(--border);
+  border-radius:999px;
+  padding:1px 8px;
+}
+.meta-line{
+  font-size:12px;
+  color:var(--muted);
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.dot{
+  width:7px;height:7px;border-radius:50%;display:inline-block;flex-shrink:0;
+  background:var(--muted);
+}
+.dot.ok{background:var(--ok)}
+.dot.run{background:var(--run);box-shadow:0 0 0 3px color-mix(in srgb,var(--run) 20%,transparent)}
+.dot.wait{background:var(--wait)}
+.dot.err{background:var(--err)}
+.header-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+
+.workspace{
+  display:grid;
+  grid-template-columns:minmax(340px,420px) minmax(0,1fr);
+  gap:20px;
+  align-items:start;
+}
+@media(max-width:920px){
+  .workspace{grid-template-columns:1fr}
+}
+
+.panel{
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  padding:18px;
+}
+.panel-head{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+  margin-bottom:14px;
+}
+h2{margin:0;font-size:14px;font-weight:600;letter-spacing:-0.01em}
+.subtle{font-size:12px;color:var(--muted)}
+
+.seg{
+  display:inline-flex;
+  background:var(--bg);
+  border:1px solid var(--border);
+  border-radius:7px;
+  padding:2px;
+  gap:2px;
+}
+.seg button{
+  border:0;
+  background:transparent;
+  color:var(--muted);
+  font:12px/1 var(--font);
+  font-weight:500;
+  padding:6px 10px;
+  border-radius:5px;
+  cursor:pointer;
+}
+.seg button.active{
+  background:var(--surface-2);
+  color:var(--text);
+}
+
+.field{margin-bottom:14px}
+.field:last-child{margin-bottom:0}
+label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+.row-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:520px){.row-2{grid-template-columns:1fr}}
+
+select,input[type=text],textarea{
+  width:100%;
+  background:var(--bg);
+  color:var(--text);
+  border:1px solid var(--border);
+  border-radius:7px;
+  padding:8px 10px;
+  font:13px/1.4 var(--font);
+  outline:none;
+  transition:border-color .15s;
+}
+select:focus,input[type=text]:focus,textarea:focus{border-color:var(--border-strong)}
+textarea{
+  min-height:148px;
+  resize:vertical;
+  font:12px/1.5 var(--mono);
+}
+
+.dropzone{
+  border:1px dashed var(--border-strong);
+  border-radius:8px;
+  background:var(--bg);
+  padding:22px 16px;
+  text-align:center;
+  cursor:pointer;
+  transition:border-color .15s,background .15s;
+}
+.dropzone:hover,.dropzone.drag{
+  border-color:var(--text);
+  background:var(--surface-2);
+}
+.dropzone strong{display:block;font-size:13px;font-weight:500;margin-bottom:4px}
+.dropzone span{display:block;font-size:12px;color:var(--muted)}
+.drop-actions{
+  display:flex;
+  justify-content:center;
+  gap:8px;
+  margin-top:12px;
+  flex-wrap:wrap;
+}
+.file-chip{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  background:var(--surface-2);
+  border:1px solid var(--border);
+  border-radius:7px;
+  padding:8px 10px;
+  margin-top:10px;
+  font-size:12px;
+}
+.file-chip-name{
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  font-family:var(--mono);
+}
+.file-chip-meta{color:var(--muted);flex-shrink:0}
+
+.out-row{
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.out-row input{flex:1;font-family:var(--mono);font-size:12px}
+
+.btn{
+  appearance:none;
+  border:1px solid var(--border);
+  background:transparent;
+  color:var(--text);
+  border-radius:7px;
+  padding:7px 12px;
+  font:12px/1.2 var(--font);
+  font-weight:500;
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  text-decoration:none;
+  transition:background .12s,border-color .12s,opacity .12s;
+  white-space:nowrap;
+}
+.btn:hover:not(:disabled){background:var(--surface-2);border-color:var(--border-strong)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{
+  background:var(--accent);
+  color:var(--accent-ink);
+  border-color:var(--accent);
+  padding:9px 14px;
+  font-size:13px;
+  font-weight:600;
+  width:100%;
+}
+.btn-primary:hover:not(:disabled){opacity:.9;background:var(--accent)}
+.btn-xs{padding:5px 9px;font-size:11.5px}
+.btn-ghost{border-color:transparent;color:var(--muted);padding:5px 7px}
+.btn-ghost:hover:not(:disabled){color:var(--text);background:var(--surface-2);border-color:transparent}
+
+.error-box{
+  margin-top:10px;
+  padding:8px 10px;
+  border-radius:7px;
+  border:1px solid color-mix(in srgb,var(--err) 45%,transparent);
+  background:color-mix(in srgb,var(--err) 10%,transparent);
+  color:var(--err);
+  font-size:12px;
+}
+
+.runs-toolbar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  margin-bottom:14px;
+  flex-wrap:wrap;
+}
+.search-input{
+  max-width:220px;
+  padding:6px 10px;
+  font-size:12px;
+}
+.run-list{
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+}
+.run-item{
+  border:1px solid var(--border);
+  border-radius:8px;
+  background:var(--bg);
+  padding:12px 14px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+  flex-wrap:wrap;
+}
+.run-main{min-width:0;flex:1}
+.run-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px}
+.run-title{
+  font-weight:600;
+  font-size:13px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  max-width:360px;
+}
+.badge{
+  font-size:11px;
+  padding:1px 7px;
+  border-radius:999px;
+  border:1px solid var(--border);
+  color:var(--muted);
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+}
+.badge.completed{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
+.badge.running{color:var(--run);border-color:color-mix(in srgb,var(--run) 35%,transparent)}
+.badge.queued{color:var(--wait);border-color:color-mix(in srgb,var(--wait) 35%,transparent)}
+.badge.failed,.badge.interrupted{color:var(--err);border-color:color-mix(in srgb,var(--err) 35%,transparent)}
+
+.run-sub{
+  font-size:12px;
+  color:var(--muted);
+  display:flex;
+  gap:10px;
+  flex-wrap:wrap;
+}
+.run-err{
+  font-size:12px;
+  color:var(--err);
+  margin-top:6px;
+  word-break:break-word;
+}
+.run-actions{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-shrink:0;
+}
+.empty{
+  padding:36px 16px;
+  text-align:center;
+  color:var(--muted);
+  font-size:13px;
+  border:1px dashed var(--border);
+  border-radius:8px;
+}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="brand">
+      <div class="brand-row">
+        <h1>Vydra</h1>
+        <span class="mode-tag" id="mode-tag">Inference</span>
+      </div>
+      <div class="meta-line" id="status-line">
+        <span class="dot" id="status-dot"></span>
+        <span>Connecting to engine…</span>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button type="button" class="btn" id="open-existing-btn" hidden>Open report…</button>
+      <button type="button" class="btn" id="theme-btn">Light mode</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>New run</h2>
+        <div class="seg" role="tablist">
+          <button type="button" class="active" id="tab-file">File</button>
+          <button type="button" id="tab-paste">Paste FASTA</button>
+        </div>
+      </div>
+
+      <div id="pane-file" class="field">
+        <input id="hidden-file" type="file" accept=".faa,.fasta,.fa,.fas,.fna,.txt" hidden>
+        <div class="dropzone" id="dropzone">
+          <strong>Drop a protein FASTA file here</strong>
+          <span>.faa, .fasta, .fa, .fas</span>
+          <div class="drop-actions">
+            <button type="button" class="btn btn-xs" id="pick-file-btn">Choose file</button>
+            <button type="button" class="btn btn-xs" id="pick-folder-btn" hidden>Choose folder</button>
+          </div>
+        </div>
+        <div class="file-chip" id="file-chip" hidden>
+          <span class="file-chip-name" id="file-chip-name"></span>
+          <span class="file-chip-meta" id="file-chip-meta"></span>
+          <button type="button" class="btn btn-ghost btn-xs" id="clear-file-btn" title="Clear">×</button>
+        </div>
+      </div>
+
+      <div id="pane-paste" class="field" hidden>
+        <label for="fasta-text">Protein FASTA sequences</label>
+        <textarea id="fasta-text" spellcheck="false" placeholder=">protein_1&#10;MKTLLLTLVVVTIVCLDLGYT..."></textarea>
+      </div>
+
+      <div class="field row-2">
+        <div>
+          <label for="model-select">Model</label>
+          <select id="model-select">
+            <option value="esm2-150m">esm2-150m (default)</option>
+            <option value="esm2-35m">esm2-35m</option>
+            <option value="esm2-8m">esm2-8m</option>
+            <option value="prostt5">prostt5</option>
+          </select>
+        </div>
+        <div>
+          <label for="device-select">Device</label>
+          <select id="device-select">
+            <option value="auto">Auto (GPU if available)</option>
+            <option value="cuda">CUDA (GPU)</option>
+            <option value="cpu">CPU</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field" id="output-field" hidden>
+        <label for="output-dir">Output folder (optional)</label>
+        <div class="out-row">
+          <input id="output-dir" type="text" placeholder="Automatic (~/.local/share/vydra/runs/...)" readonly>
+          <button type="button" class="btn btn-xs" id="pick-output-btn">Change</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="clear-output-btn" hidden title="Use automatic">×</button>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-primary" id="run-btn">Run classification</button>
+      <div class="error-box" id="form-error" hidden></div>
+    </section>
+
+    <section class="panel">
+      <div class="runs-toolbar">
+        <div>
+          <h2>Runs &amp; reports</h2>
+          <span class="subtle" id="runs-count">0 runs</span>
+        </div>
+        <input id="runs-search" class="search-input" type="text" placeholder="Filter runs…">
+      </div>
+      <div class="run-list" id="run-list">
+        <div class="empty">No runs yet. Drop a FASTA file or paste sequences to start.</div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+(() => {
+  const IS_TAURI = Boolean(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke);
+  const invoke = (cmd, args = {}) => window.__TAURI__.core.invoke(cmd, args);
+  const $ = id => document.getElementById(id);
+
+  // Transport abstraction: identical UI for Desktop (Tauri) and Web Server (HTTP)
+  const api = {
+    async status() {
+      if (IS_TAURI) return invoke('engine_status');
+      const r = await fetch('/api/status');
+      if (!r.ok) throw new Error('Failed to load server status');
+      return r.json();
+    },
+    async listRuns() {
+      if (IS_TAURI) return invoke('list_runs');
+      const r = await fetch('/api/runs');
+      if (!r.ok) throw new Error('Failed to load runs');
+      return r.json();
+    },
+    async createRun(payload) {
+      if (IS_TAURI) return invoke('create_run', { req: payload });
+      const r = await fetch('/api/runs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || 'Failed to queue run');
+      return data;
+    },
+    async deleteRun(id) {
+      if (IS_TAURI) return invoke('delete_run', { id });
+      const r = await fetch('/api/runs/' + encodeURIComponent(id), { method: 'DELETE' });
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        throw new Error(data.error || 'Failed to delete run');
+      }
+    },
+    async openReport(run) {
+      if (IS_TAURI) {
+        if (run.report_path) await invoke('open_scientific_report', { path: run.report_path });
+      } else {
+        window.open('/reports/' + encodeURIComponent(run.id) + '/informe.html', '_blank', 'noopener');
+      }
+    },
+    async openFolder(run) {
+      if (IS_TAURI && run.output_dir) {
+        await invoke('open_folder', { path: run.output_dir });
+      }
+    },
+  };
+
+  // Theme
+  const root = document.documentElement;
+  function applyTheme(t) {
+    root.dataset.theme = t;
+    $('theme-btn').textContent = t === 'dark' ? 'Light mode' : 'Dark mode';
+    try { localStorage.setItem('vydra-theme', t); } catch {}
+  }
+  applyTheme((() => { try { return localStorage.getItem('vydra-theme') || 'dark'; } catch { return 'dark'; } })());
+  $('theme-btn').onclick = () => applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
+
+  // Desktop-only capabilities
+  $('mode-tag').textContent = IS_TAURI ? 'Desktop' : 'Web Server';
+  if (IS_TAURI) {
+    $('open-existing-btn').hidden = false;
+    $('pick-folder-btn').hidden = false;
+    $('output-field').hidden = false;
+  }
+
+  // Input state
+  let inputMode = 'file'; // 'file' | 'paste'
+  let selectedFile = null; // { name, fastaText?, inputPath?, meta }
+  let customOutputDir = '';
+  let cachedRuns = [];
+
+  function setError(msg) {
+    const el = $('form-error');
+    el.textContent = msg || '';
+    el.hidden = !msg;
+  }
+
+  function setInputMode(mode) {
+    inputMode = mode;
+    $('tab-file').classList.toggle('active', mode === 'file');
+    $('tab-paste').classList.toggle('active', mode === 'paste');
+    $('pane-file').hidden = mode !== 'file';
+    $('pane-paste').hidden = mode !== 'paste';
+    setError('');
+  }
+  $('tab-file').onclick = () => setInputMode('file');
+  $('tab-paste').onclick = () => setInputMode('paste');
+
+  function formatBytes(n) {
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function showSelectedFile(info) {
+    selectedFile = info;
+    if (!info) {
+      $('file-chip').hidden = true;
+      $('hidden-file').value = '';
+      return;
+    }
+    $('file-chip-name').textContent = info.name;
+    $('file-chip-meta').textContent = info.meta || '';
+    $('file-chip').hidden = false;
+    setError('');
+  }
+
+  async function handleBrowserFile(file) {
+    if (!file) return;
+    const text = await file.text();
+    const seqs = (text.match(/^>/gm) || []).length;
+    showSelectedFile({
+      name: file.name,
+      fastaText: text,
+      meta: formatBytes(file.size) + (seqs ? ' · ' + seqs + ' seqs' : ''),
+    });
+  }
+
+  $('clear-file-btn').onclick = () => showSelectedFile(null);
+
+  $('pick-file-btn').onclick = async (e) => {
+    e.stopPropagation();
+    if (IS_TAURI) {
+      try {
+        const picked = await invoke('pick_fasta_file');
+        if (picked) {
+          const base = picked.split(/[\\/]/).filter(Boolean).pop() || picked;
+          showSelectedFile({ name: base, inputPath: picked, meta: 'Local file' });
+        }
+      } catch (err) { setError(String(err)); }
+    } else {
+      $('hidden-file').click();
+    }
+  };
+
+  $('pick-folder-btn').onclick = async (e) => {
+    e.stopPropagation();
+    if (!IS_TAURI) return;
+    try {
+      const picked = await invoke('pick_fasta_folder');
+      if (picked) {
+        const base = picked.split(/[\\/]/).filter(Boolean).pop() || picked;
+        showSelectedFile({ name: base + '/', inputPath: picked, meta: 'Folder' });
+      }
+    } catch (err) { setError(String(err)); }
+  };
+
+  $('dropzone').onclick = () => $('pick-file-btn').click();
+  $('hidden-file').onchange = () => {
+    const f = $('hidden-file').files && $('hidden-file').files[0];
+    if (f) void handleBrowserFile(f);
+  };
+
+  const dz = $('dropzone');
+  ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => {
+    e.preventDefault();
+    dz.classList.add('drag');
+  }));
+  ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, e => {
+    e.preventDefault();
+    dz.classList.remove('drag');
+  }));
+  dz.addEventListener('drop', e => {
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) void handleBrowserFile(f);
+  });
+
+  if (IS_TAURI) {
+    $('pick-output-btn').onclick = async () => {
+      try {
+        const dir = await invoke('pick_output_folder');
+        if (dir) {
+          customOutputDir = dir;
+          $('output-dir').value = dir;
+          $('clear-output-btn').hidden = false;
+        }
+      } catch (err) { setError(String(err)); }
+    };
+    $('clear-output-btn').onclick = () => {
+      customOutputDir = '';
+      $('output-dir').value = '';
+      $('clear-output-btn').hidden = true;
+    };
+    $('open-existing-btn').onclick = async () => {
+      try { await invoke('pick_and_open_report'); } catch (err) { setError(String(err)); }
+    };
+  }
+
+  // Engine status
+  async function loadStatus() {
+    try {
+      const st = await api.status();
+      const gpu = st.cuda_available
+        ? `CUDA (${st.gpu_free_mib} / ${st.gpu_total_mib} MiB free)`
+        : 'CPU only';
+      const m4 = st.m4_mmseqs_reference ? 'M4: MMseqs2' : 'M4: MLP';
+      $('status-dot').className = 'dot ok';
+      $('status-line').innerHTML = `<span class="dot ok"></span><span>${gpu} · ${m4}</span>`;
+
+      if (Array.isArray(st.profiles)) {
+        const sel = $('model-select');
+        const prev = sel.value || st.default_model || 'esm2-150m';
+        sel.innerHTML = '';
+        for (const p of st.profiles) {
+          const opt = document.createElement('option');
+          opt.value = p.id;
+          opt.disabled = !p.installed;
+          opt.textContent = p.id
+            + (p.id === st.default_model ? ' (default)' : '')
+            + (p.installed ? '' : ' · not installed');
+          sel.appendChild(opt);
+        }
+        const stillValid = Array.from(sel.options).some(o => o.value === prev && !o.disabled);
+        if (stillValid) {
+          sel.value = prev;
+        } else {
+          const first = Array.from(sel.options).find(o => !o.disabled);
+          if (first) sel.value = first.value;
+        }
+      }
+    } catch (err) {
+      $('status-line').innerHTML = `<span class="dot err"></span><span>Engine unavailable: ${String(err)}</span>`;
+    }
+  }
+
+  // Runs list
+  function formatTime(epochSec) {
+    if (!epochSec) return '';
+    try {
+      return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+        .format(new Date(epochSec * 1000));
+    } catch { return ''; }
+  }
+
+  function renderRuns() {
+    const q = $('runs-search').value.trim().toLowerCase();
+    const list = q
+      ? cachedRuns.filter(r =>
+          (r.filename || '').toLowerCase().includes(q) ||
+          (r.model || '').toLowerCase().includes(q) ||
+          (r.status || '').toLowerCase().includes(q))
+      : cachedRuns;
+
+    $('runs-count').textContent = cachedRuns.length === 1 ? '1 run' : `${cachedRuns.length} runs`;
+    const el = $('run-list');
+    if (!list.length) {
+      el.innerHTML = `<div class="empty">${q ? 'No matching runs.' : 'No runs yet. Drop a FASTA file or paste sequences to start.'}</div>`;
+      return;
+    }
+
+    el.innerHTML = '';
+    for (const r of list) {
+      const item = document.createElement('div');
+      item.className = 'run-item';
+
+      const main = document.createElement('div');
+      main.className = 'run-main';
+
+      const top = document.createElement('div');
+      top.className = 'run-top';
+
+      const title = document.createElement('span');
+      title.className = 'run-title';
+      title.textContent = r.filename || r.id;
+      title.title = r.input_path || r.filename || r.id;
+
+      const dotCls = r.status === 'completed' ? 'ok' : r.status === 'running' ? 'run' : r.status === 'queued' ? 'wait' : 'err';
+      const badge = document.createElement('span');
+      badge.className = 'badge ' + (r.status || '');
+      badge.innerHTML = `<span class="dot ${dotCls}"></span>${r.status}`;
+
+      top.append(title, badge);
+      main.appendChild(top);
+
+      const sub = document.createElement('div');
+      sub.className = 'run-sub';
+      const parts = [r.model || 'esm2-150m', r.device || 'auto'];
+      if (r.sequences) parts.push(`${r.sequences} proteins`);
+      if (typeof r.elapsed_seconds === 'number') parts.push(`${r.elapsed_seconds.toFixed(1)}s`);
+      const when = formatTime(r.created_at);
+      if (when) parts.push(when);
+      sub.textContent = parts.join(' · ');
+      main.appendChild(sub);
+
+      if (r.error) {
+        const err = document.createElement('div');
+        err.className = 'run-err';
+        err.textContent = r.error;
+        main.appendChild(err);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'run-actions';
+
+      if (r.status === 'completed') {
+        const repBtn = document.createElement('button');
+        repBtn.type = 'button';
+        repBtn.className = 'btn btn-xs';
+        repBtn.textContent = 'Open report';
+        repBtn.onclick = () => api.openReport(r).catch(e => setError(String(e)));
+        actions.appendChild(repBtn);
+
+        if (IS_TAURI) {
+          if (r.output_dir) {
+            const dirBtn = document.createElement('button');
+            dirBtn.type = 'button';
+            dirBtn.className = 'btn btn-xs';
+            dirBtn.textContent = 'Folder';
+            dirBtn.onclick = () => api.openFolder(r).catch(e => setError(String(e)));
+            actions.appendChild(dirBtn);
+          }
+        } else {
+          const jLink = document.createElement('a');
+          jLink.className = 'btn btn-xs';
+          jLink.href = '/reports/' + encodeURIComponent(r.id) + '/predicciones.jsonl';
+          jLink.download = r.id + '.jsonl';
+          jLink.textContent = 'JSONL';
+          actions.appendChild(jLink);
+        }
+      }
+
+      if (r.status !== 'running' && r.status !== 'queued') {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-ghost btn-xs';
+        delBtn.title = 'Remove from history';
+        delBtn.textContent = '×';
+        delBtn.onclick = async () => {
+          try {
+            await api.deleteRun(r.id);
+            await refreshRuns();
+          } catch (e) { setError(String(e)); }
+        };
+        actions.appendChild(delBtn);
+      }
+
+      item.append(main, actions);
+      el.appendChild(item);
+    }
+  }
+
+  $('runs-search').oninput = renderRuns;
+
+  async function refreshRuns() {
+    try {
+      cachedRuns = await api.listRuns();
+      renderRuns();
+    } catch {}
+  }
+
+  // Submit run
+  $('run-btn').onclick = async () => {
+    setError('');
+    const model = $('model-select').value;
+    const device = $('device-select').value;
+    if (!model) {
+      setError('No installed ONNX model selected.');
+      return;
+    }
+
+    let payload = { model, device };
+    if (inputMode === 'file') {
+      if (!selectedFile) {
+        setError('Select or drop a FASTA file first.');
+        return;
+      }
+      payload.filename = selectedFile.name;
+      if (selectedFile.inputPath) {
+        payload.input_path = selectedFile.inputPath;
+      } else if (selectedFile.fastaText) {
+        payload.fasta = selectedFile.fastaText;
+      }
+    } else {
+      const text = $('fasta-text').value.trim();
+      if (!text) {
+        setError('Paste at least one protein FASTA sequence.');
+        return;
+      }
+      payload.filename = 'pasted.fasta';
+      payload.fasta = text;
+    }
+    if (IS_TAURI && customOutputDir) {
+      payload.output_dir = customOutputDir;
+    }
+
+    $('run-btn').disabled = true;
+    try {
+      await api.createRun(payload);
+      if (inputMode === 'paste') $('fasta-text').value = '';
+      else showSelectedFile(null);
+      await refreshRuns();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      $('run-btn').disabled = false;
+    }
+  };
+
+  if (IS_TAURI) {
+    window.addEventListener('vydra-runs-updated', refreshRuns);
+  }
+
+  void loadStatus();
+  void refreshRuns();
+  setInterval(refreshRuns, 2000);
+})();
+</script>
+</body>
+</html>
