@@ -1,0 +1,4 @@
+{
+ "compilerOptions":{"target":"ES2022","module":"none","lib":["ES2022","DOM","DOM.Iterable"],"strict":true,"noEmitOnError":true,"noUnusedLocals":true,"outFile":"ui/app.js"},
+ "files":["frontend/shared.ts","frontend/explore.ts","frontend/viewer.ts","frontend/queue.ts"]
+}

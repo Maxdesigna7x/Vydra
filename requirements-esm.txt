@@ -1,0 +1,7 @@
+# Minimal runtime requirements for ESM-2 profiles (esm2-150m default, esm2-35m, esm2-8m).
+# PyTorch and FAISS are provided by Conda (environment-esm.yml or environment.yml).
+# No pandas, no sentencepiece, no protobuf, no matplotlib required.
+numpy>=1.24
+transformers>=4.40
+huggingface-hub>=0.23
+safetensors>=0.4

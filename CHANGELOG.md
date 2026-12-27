@@ -1,5 +1,12 @@
 # Changelog
 
+## Desktop 0.4.0 (Native Rust + Tauri + ONNX Runtime) — 2026-12-27
+
+- Replaced the Electron desktop wrapper with the native **Rust + Tauri + ONNX Runtime** application (`desktop/`, including `desktop/engine/`).
+- Moved the previous Electron app to `legacy/desktop_electron/` and kept `vydra_core/` as the legacy Python runtime / research reference.
+- Native engine runs ESM-2 (`esm2-150m` default, `35m`, `8m`) and ProstT5 encoders via ONNX Runtime (CPU + CUDA GPU with VRAM-aware length-bucketed OOM backoff), M4 via bundled MMseqs2 with cached target DB, phage exact Top-5 search over `.fp16.npy` banks, and unified 4-table `vydra_metadata.sqlite` (`zlib` + `zdict`).
+- Added reproducible conversion/export scripts (`scripts/build_compact_runtime_artifacts.py`, `scripts/export_onnx_models.py`, `scripts/setup_vydra.py`) and Hugging Face distribution guide (`docs/HUGGINGFACE_UPLOAD_GUIDE.md`).
+
 ## Unreleased
 
 - Added selectable ProstT5, ESM‑2 8M, 35M and 150M profiles, profile-specific MLP and FAISS classification, and reference evidence from the frozen phage groups.

@@ -1,0 +1,30 @@
+   Compiling vydra-lab v0.1.0 (/home/randy/Projects/Tesis/Vydra-tauri)
+    Finished `release` profile [optimized] target(s) in 3.87s
+     Running unittests src/main.rs (target/release/build/vydra-lab/b01b90648493f7e0/out/vydra_lab-b01b90648493f7e0)
+
+running 10 tests
+test store::tests::disk_persistence ... ok
+test store::tests::lifecycle ... ok
+test report::tools::tests::legacy_and_static ... ok
+test report::tests::lines_and_search ... ok
+test store::tests::pages ... ok
+test store::tests::restart ... ok
+test report::tools::tests::filtered_export ... ok
+test report::tests::html_only ... ok
+test report::tests::split_record ... ok
+test report::tests::invalid ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling vydra-lab v0.1.0 (/home/randy/Projects/Tesis/Vydra-tauri)
+    Finished `release` profile [optimized] target(s) in 30.57s
+Passed: paging, search, report, dialogs, IPC, virtual paths, start, log, cancel, resume, progress, theme
+PASS json 5000
+PASS jsonl 5000
+PASS html 5000
+
+18 sessions on 6 local reports. 18 distinct tables, checked 3 times each.
+Checks per session: table counts, chart modes, chart filter, reset, numeric sort,
+numeric filter, final row, details, CSV and JSONL record counts, input SHA-256.
+See bench/real-series.jsonl and bench/real_summary.py.
+PASS extracted package, launcher, report demo and task controls

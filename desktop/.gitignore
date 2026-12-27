@@ -1,3 +1,8 @@
-/node_modules/
-/out/
-/resources/
+/target/
+/.tools/
+/gen/
+*.log
+__pycache__/
+
+/.ruff_cache/
+/dist/

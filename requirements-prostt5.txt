@@ -1,0 +1,4 @@
+# Additional requirements when ProstT5 is selected at install time.
+-r requirements-esm.txt
+sentencepiece>=0.2
+protobuf>=4.25

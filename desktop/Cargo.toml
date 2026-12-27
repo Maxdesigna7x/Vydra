@@ -1,0 +1,19 @@
+[package]
+name = "vydra-lab"
+version = "0.1.0"
+edition = "2021"
+[build-dependencies]
+tauri-build = "2"
+[dependencies]
+tauri = { version = "2", features = ["custom-protocol"] }
+serde_json = { version = "1", features = ["raw_value"] }
+gtk = "0.19"
+regex = "1"
+rusqlite = "0.37"
+csv = "1.4"
+tempfile = "3"
+serde = { version = "1", features = ["derive"] }
+vydra-engine = { path = "engine" }
+[profile.release]
+opt-level = 2
+strip = true

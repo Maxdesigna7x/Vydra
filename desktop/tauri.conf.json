@@ -1,0 +1,1 @@
+{"productName":"Vydra Lab","identifier":"com.vydra.desktop.lab","build":{"frontendDist":"ui"},"app":{"windows":[],"withGlobalTauri":true},"bundle":{"icon":["icons/icon.png"]}}
