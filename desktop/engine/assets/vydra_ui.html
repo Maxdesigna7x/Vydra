@@ -328,6 +328,29 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
 .install-bar{height:5px;background:var(--surface-2);border-radius:99px;overflow:hidden;margin-top:8px}
 .install-bar-fill{height:100%;background:var(--accent);transition:width .25s ease}
 
+/* Full-bleed in-app Report viewer */
+.report-view{
+  position:fixed;
+  inset:0;
+  z-index:50;
+  background:var(--bg);
+  display:flex;
+  flex-direction:column;
+}
+.report-bar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:10px 18px;
+  border-bottom:1px solid var(--border);
+  background:var(--surface);
+  flex-shrink:0;
+}
+.report-bar-left{display:flex;align-items:center;gap:12px;min-width:0}
+.report-bar-title{font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.report-frame{flex:1;width:100%;border:0;background:var(--bg)}
+
 [hidden]{display:none!important}
 </style>
 </head>
@@ -490,6 +513,20 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
   </section>
 </div>
 
+<!-- VIEW 4: IN-APP SCIENTIFIC REPORT VIEWER -->
+<div class="report-view" id="view-report" hidden>
+  <div class="report-bar">
+    <div class="report-bar-left">
+      <button type="button" class="btn btn-xs" id="back-from-report">← Runs</button>
+      <span class="report-bar-title" id="report-bar-title">Report</span>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <button type="button" class="btn btn-xs" id="report-open-browser-btn">Open in browser</button>
+    </div>
+  </div>
+  <iframe class="report-frame" id="report-frame" title="Vydra scientific report"></iframe>
+</div>
+
 <script>
 (() => {
   const IS_TAURI = Boolean(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke);
@@ -566,10 +603,15 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
       }
     },
     async openReport(run) {
+      const url = run.report_url || ('/reports/' + encodeURIComponent(run.id) + '/informe.html');
+      openReportOverlay(run.filename || run.id, url, run.report_path || null);
+    },
+    async openInExternalBrowser(url, path) {
       if (IS_TAURI) {
-        if (run.report_path) await invoke('open_scientific_report', { path: run.report_path });
-      } else {
-        window.open('/reports/' + encodeURIComponent(run.id) + '/informe.html', '_blank', 'noopener');
+        if (path) await invoke('open_scientific_report', { path });
+        else if (url) window.open(url, '_blank', 'noopener');
+      } else if (url) {
+        window.open(url, '_blank', 'noopener');
       }
     },
     async openFolder(run) {
@@ -595,6 +637,27 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
     $('output-field').hidden = false;
     $('pick-storage-btn').hidden = false;
   }
+
+  // In-app scientific report viewer (works identically in Desktop & Web)
+  let currentReportUrl = '';
+  let currentReportPath = null;
+  function openReportOverlay(title, url, path) {
+    currentReportUrl = url;
+    currentReportPath = path;
+    $('report-bar-title').textContent = title + ' · Interactive Report';
+    $('report-frame').src = url;
+    $('view-report').hidden = false;
+  }
+  function closeReportOverlay() {
+    $('view-report').hidden = true;
+    $('report-frame').src = 'about:blank';
+    currentReportUrl = '';
+    currentReportPath = null;
+  }
+  $('back-from-report').onclick = closeReportOverlay;
+  $('report-open-browser-btn').onclick = () => {
+    api.openInExternalBrowser(currentReportUrl, currentReportPath).catch(e => alert(String(e)));
+  };
 
   // Navigation between the 3 views: 'runs' | 'new' | 'setup'
   let activeView = 'runs';
@@ -719,7 +782,10 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
       customOutputDir = ''; $('output-dir').value = ''; $('clear-output-btn').hidden = true;
     };
     $('open-existing-btn').onclick = async () => {
-      try { await invoke('pick_and_open_report'); } catch (err) { setError(String(err)); }
+      try {
+        const res = await invoke('pick_and_open_report');
+        if (res && res.url) openReportOverlay(res.title || 'informe.html', res.url, res.path || null);
+      } catch (err) { setError(String(err)); }
     };
     $('pick-storage-btn').onclick = async () => {
       try {
@@ -883,8 +949,14 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
     } catch { return ''; }
   }
 
-  function renderRuns() {
+  let lastRunsSig = '';
+  function renderRuns(force = false) {
     const q = $('runs-search').value.trim().toLowerCase();
+    const hasRunning = cachedRuns.some(r => r.status === 'running');
+    const sig = q + '|' + JSON.stringify(cachedRuns) + (hasRunning ? '|' + Math.floor(Date.now() / 1000) : '');
+    if (!force && sig === lastRunsSig) return;
+    lastRunsSig = sig;
+
     const list = q
       ? cachedRuns.filter(r =>
           (r.filename || '').toLowerCase().includes(q) ||
@@ -1019,7 +1091,7 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
     }
   }
 
-  $('runs-search').oninput = renderRuns;
+  $('runs-search').oninput = () => renderRuns(true);
 
   async function refreshRuns() {
     try {

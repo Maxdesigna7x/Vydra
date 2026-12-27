@@ -13,6 +13,7 @@ rusqlite = "0.37"
 csv = "1.4"
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }
+tiny_http = "0.12"
 vydra-engine = { path = "engine" }
 [profile.release]
 opt-level = 2

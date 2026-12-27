@@ -1,7 +1,7 @@
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{State, WebviewWindow};
+use tiny_http::{Header, Response, Server, StatusCode};
 use vydra_engine::cascade::VydraCascadeEngine;
 use vydra_engine::device::{query_cuda_vram, DeviceMode};
 use vydra_engine::encoder::{EncoderKind, OnnxEncoder};
@@ -27,6 +28,8 @@ pub struct DesktopRun {
     pub input_path: String,
     pub output_dir: String,
     pub report_path: Option<String>,
+    #[serde(default)]
+    pub report_url: Option<String>,
     pub model: String,
     pub device: String,
     pub status: String,
@@ -75,10 +78,12 @@ pub struct DesktopQueue {
     pub queue: Mutex<VecDeque<String>>,
     pub wake: Condvar,
     pub installer: Arc<InstallManager>,
+    pub report_port: u16,
+    pub external_reports: Mutex<HashMap<String, PathBuf>>,
 }
 
 impl DesktopQueue {
-    pub fn open() -> Self {
+    pub fn open() -> Arc<Self> {
         let runs_root = active_storage_dir().join("desktop-runs");
         let _ = fs::create_dir_all(&runs_root);
         let mut existing = Vec::new();
@@ -98,13 +103,66 @@ impl DesktopQueue {
             }
         }
         existing.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-        Self {
+
+        let server = Server::http("127.0.0.1:0").expect("Failed to bind local report server");
+        let report_port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
+
+        let arc = Arc::new(Self {
             runs_root,
             runs: Mutex::new(existing),
             queue: Mutex::new(VecDeque::new()),
             wake: Condvar::new(),
             installer: Arc::new(InstallManager::default()),
-        }
+            report_port,
+            external_reports: Mutex::new(HashMap::new()),
+        });
+
+        let srv_state = arc.clone();
+        std::thread::spawn(move || {
+            for req in server.incoming_requests() {
+                let url = req.url().split('?').next().unwrap_or("/");
+                if let Some(rest) = url.strip_prefix("/reports/") {
+                    let parts: Vec<&str> = rest.split('/').collect();
+                    if parts.len() == 2
+                        && matches!(parts[1], "informe.html" | "predicciones.jsonl" | "tiempos.csv")
+                    {
+                        let dir_opt = {
+                            let runs = srv_state.runs.lock().unwrap();
+                            runs.iter()
+                                .find(|r| r.id == parts[0])
+                                .map(|r| PathBuf::from(&r.output_dir))
+                        };
+                        if let Some(dir) = dir_opt {
+                            if let Ok(bytes) = fs::read(dir.join(parts[1])) {
+                                let ct = match parts[1] {
+                                    "informe.html" => "text/html; charset=utf-8",
+                                    "predicciones.jsonl" => "application/x-ndjson; charset=utf-8",
+                                    _ => "text/csv; charset=utf-8",
+                                };
+                                let resp = Response::from_data(bytes)
+                                    .with_header(Header::from_bytes("Content-Type", ct).unwrap());
+                                let _ = req.respond(resp);
+                                continue;
+                            }
+                        }
+                    }
+                } else if let Some(tok) = url.strip_prefix("/external/") {
+                    let path_opt = srv_state.external_reports.lock().unwrap().get(tok).cloned();
+                    if let Some(p) = path_opt {
+                        if let Ok(bytes) = fs::read(&p) {
+                            let resp = Response::from_data(bytes).with_header(
+                                Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap(),
+                            );
+                            let _ = req.respond(resp);
+                            continue;
+                        }
+                    }
+                }
+                let _ = req.respond(Response::from_string("Not found").with_status_code(StatusCode(404)));
+            }
+        });
+
+        arc
     }
 
     pub fn ordered_runs(&self) -> Vec<DesktopRun> {
@@ -114,6 +172,12 @@ impl DesktopQueue {
         let mut queued = Vec::new();
         let mut rest = Vec::new();
         for mut r in runs {
+            if r.status == "completed" {
+                r.report_url = Some(format!(
+                    "http://127.0.0.1:{}/reports/{}/informe.html",
+                    self.report_port, r.id
+                ));
+            }
             if r.status == "running" {
                 r.queue_position = None;
                 running.push(r);
@@ -445,6 +509,7 @@ pub fn create_run(
         input_path,
         output_dir: output_dir.to_string_lossy().into_owned(),
         report_path: None,
+        report_url: None,
         model: req.model,
         device: req.device,
         status: "queued".to_string(),
@@ -530,7 +595,9 @@ fn open_with_system(target: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let mut cmd = {
         let mut c = std::process::Command::new("xdg-open");
-        c.arg(target);
+        c.env_remove("LD_LIBRARY_PATH")
+            .env_remove("WEBKIT_DISABLE_DMABUF_RENDERER")
+            .arg(target);
         c
     };
     #[cfg(target_os = "macos")]
@@ -634,7 +701,10 @@ pub fn pick_output_folder(window: WebviewWindow) -> Result<Option<String>, Strin
 }
 
 #[tauri::command]
-pub fn pick_and_open_report(window: WebviewWindow) -> Result<bool, String> {
+pub fn pick_and_open_report(
+    window: WebviewWindow,
+    state: State<Arc<DesktopQueue>>,
+) -> Result<Option<Value>, String> {
     let parent = window.gtk_window().map_err(|e| e.to_string())?;
     let dialog = gtk::FileChooserNative::new(
         Some("Open Vydra interactive report (informe.html)"),
@@ -648,16 +718,23 @@ pub fn pick_and_open_report(window: WebviewWindow) -> Result<bool, String> {
     filter.add_pattern("*.html");
     dialog.add_filter(filter);
     let chosen = if dialog.run() == gtk::ResponseType::Accept {
-        dialog.filename().map(|p| p.to_string_lossy().into_owned())
+        dialog.filename()
     } else {
         None
     };
     dialog.destroy();
     if let Some(path) = chosen {
-        open_scientific_report(path)?;
-        return Ok(true);
+        let tok = next_run_id(now_epoch());
+        let title = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "informe.html".to_string());
+        let path_str = path.to_string_lossy().into_owned();
+        state.external_reports.lock().unwrap().insert(tok.clone(), path);
+        let url = format!("http://127.0.0.1:{}/external/{}", state.report_port, tok);
+        return Ok(Some(json!({ "title": title, "url": url, "path": path_str })));
     }
-    Ok(false)
+    Ok(None)
 }
 
 #[tauri::command]

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 fn main() {
-    let queue = Arc::new(DesktopQueue::open());
+    let queue = DesktopQueue::open();
     let worker_queue = queue.clone();
 
     tauri::Builder::default()
@@ -36,7 +36,9 @@ fn main() {
                 .title("Vydra")
                 .inner_size(1160., 760.)
                 .min_inner_size(760., 540.)
-                .on_navigation(|u| matches!(u.host_str(), Some("localhost" | "tauri.localhost")))
+                .on_navigation(|u| {
+                    matches!(u.host_str(), Some("localhost" | "tauri.localhost" | "127.0.0.1"))
+                })
                 .build()?;
 
             std::thread::spawn(move || loop {

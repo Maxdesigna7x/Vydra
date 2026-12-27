@@ -4238,6 +4238,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tempfile",
+ "tiny_http",
  "vydra-engine",
 ]
 
