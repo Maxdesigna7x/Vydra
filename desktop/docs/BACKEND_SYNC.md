@@ -36,3 +36,9 @@
   - Python CPU (baseline): **43.50 s** → **Rust + ONNX CPU: 31.08 s (1.40× más rápido)**
   - Python GPU RTX 3060 (baseline): **8.46 s** → **Rust + ONNX GPU RTX 3060: 4.20 s (2.01× más rápido, 119 prot/s)**
   - Paridad: **500/500 (100%) en ruta jerárquica**, **496/500 (99.2%) en `cluster_id`** (`max_sim_diff = 0.00027` por `fp16`).
+
+
+## Actualización — Generador nativo `informe.html` y servidor web `vydra-server`
+- `engine/src/report_html.rs`: generador nativo en Rust que embebe la plantilla científica original (`engine/assets/interactive.html`) sin modificar su CSS/HTML, serializa `__VYDRA_DATA__`, comprime el FASTA en `gzip-base64-jsonl` (`__VYDRA_FASTA__`) y genera `informe.html` + `tiempos.csv` (~1 ms para 17 proteínas).
+- `engine/src/server.rs` (`vydra-server`): servidor HTTP nativo en Rust (`tiny_http`) con UI web embebida (`engine/assets/web_ui.html`), cola serializada de inferencia, API REST (`/api/status`, `/api/runs`, `/reports/<id>/informe.html`) y unidad `systemd` en `web/server/vydra-server.service`.
+- `src/runner.rs` + `frontend/queue.ts`: las corridas reales en Tauri generan `informe.html` y el botón **Report** abre el informe científico exacto vía `open_scientific_report`, manteniendo el visor virtual `viewer.open(true)` para los datos demo y las 10 pruebas unitarias existentes.

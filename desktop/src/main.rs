@@ -57,7 +57,8 @@ fn main() {
             report::report_state,
             report::find_rows,
             report::report_rows,
-            runner::engine_status
+            runner::engine_status,
+            runner::open_scientific_report
         ])
         .setup(move |app| {
             let url = match port {

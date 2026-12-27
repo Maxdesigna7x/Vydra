@@ -2,11 +2,12 @@ use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use vydra_engine::cascade::VydraCascadeEngine;
 use vydra_engine::device::{query_cuda_vram, DeviceMode};
 use vydra_engine::encoder::{EncoderKind, OnnxEncoder};
 use vydra_engine::fasta::{parse_fasta_file, SequenceRecord};
+use vydra_engine::report_html::{write_interactive_report, ReportMetadata};
 
 const FASTA_EXTS: [&str; 6] = ["faa", "fasta", "fa", "fas", "fna", "ffn"];
 
@@ -158,7 +159,60 @@ pub fn run_real_job(
     }
     writer.flush().map_err(|e| e.to_string())?;
 
-    Ok((out_jsonl, t0.elapsed().as_secs_f64(), preds.len()))
+    let inf_secs = t0.elapsed().as_secs_f64();
+    let run_name = input
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "vydra-run".to_string());
+    let started_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .to_string();
+    let html_path = write_interactive_report(
+        &preds,
+        &records,
+        output_dir,
+        &ReportMetadata {
+            run_name: run_name.clone(),
+            model_profile: model.to_string(),
+            device: format!("{:?}", engine.device),
+            source_file: run_name,
+            inference_seconds: inf_secs,
+            started_at,
+        },
+    )?;
+
+    Ok((html_path, t0.elapsed().as_secs_f64(), preds.len()))
+}
+
+#[tauri::command]
+pub fn open_scientific_report(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if !p.is_file() {
+        return Err(format!("Report file not found: {}", path));
+    }
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&path);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(&path);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", "", &path]);
+        c
+    };
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open report in browser: {}", e))
 }
 
 #[tauri::command]

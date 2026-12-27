@@ -12,6 +12,10 @@ path = "src/lib.rs"
 name = "vydra-engine"
 path = "src/main.rs"
 
+[[bin]]
+name = "vydra-server"
+path = "src/server.rs"
+
 [features]
 default = ["cuda"]
 cuda = ["ort/cuda", "ort/preload-dylibs"]
@@ -28,6 +32,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
 tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
+base64 = "0.22"
+tiny_http = "0.12"
 
 [profile.release]
 opt-level = 3

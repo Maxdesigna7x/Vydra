@@ -1,0 +1,17 @@
+[Unit]
+Description=Vydra Native Web Inference Server (Rust + ONNX Runtime + MMseqs2)
+After=network.target
+
+[Service]
+Type=simple
+Environment="LD_LIBRARY_PATH=%h/.local/opt/vydra-desktop:%h/.local/share/vydra/cuda/lib"
+Environment="VYDRA_ONNX_ROOT=%h/.local/share/vydra/onnx"
+Environment="VYDRA_ARTIFACTS_DIR=%h/.local/share/vydra/artifacts"
+Environment="VYDRA_M4_REFERENCE_DIR=%h/.local/share/vydra/m4_reference"
+Environment="VYDRA_MMSEQS=%h/.local/share/vydra/bin/mmseqs"
+ExecStart=%h/.local/bin/vydra-server --host 0.0.0.0 --port 8732
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

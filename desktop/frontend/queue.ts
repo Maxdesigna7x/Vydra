@@ -54,8 +54,10 @@ interface Page {rows:Task[];total:number;offset:number}
     }
     if(r.report_path){
       const report=document.createElement('button')
-      report.className='button quiet open-report';report.textContent='Report';report.title='Open the sample table'
-      report.onclick=()=>viewer.open(true)
+      const isHtml=r.report_path!=='demo'&&r.report_path.endsWith('.html')
+      report.className='button quiet open-report';report.textContent='Report'
+      report.title=isHtml?'Open scientific interactive report (informe.html)':'Open the sample table'
+      report.onclick=()=>isHtml?void invoke('open_scientific_report',{path:r.report_path}):viewer.open(true)
       li.append(report)
     }
     return li
@@ -110,19 +112,32 @@ interface Page {rows:Task[];total:number;offset:number}
     if(creating)return
     creating=button('start').disabled=true
     try{
-      await call('create',{input:input('source').value,output:input('output').value,device:'auto',report:input('report').checked})
+      const chosenModel=byId<HTMLSelectElement>('model').value||'esm2-150m'
+      const chosenDevice=byId<HTMLSelectElement>('device').value||'auto'
+      await call('create',{input:input('source').value,output:input('output').value,device:chosenDevice,model:chosenModel,report:input('report').checked})
       task.close();offset=0;input('filter').value='';await refresh()
     }catch(e){text('form-error',String(e))}finally{creating=button('start').disabled=false}
   }
   const model=byId<HTMLSelectElement>('model')
-  model.replaceChildren(new Option('Demo · local simulation','demo'))
-  text('model-note','Simulation only. Use Open report on the main screen to read an existing report.')
-  for(const id of ['offline','batch','device'])input(id).disabled=true
-  byId('advanced').querySelector('.hint')!.textContent='Simulation only. Paths are labels and no files are accessed.'
-  text('check','Check simulator');text('resume','Resume simulation')
+  model.replaceChildren(
+    new Option('ESM-2 150M (recommended · default)','esm2-150m',true,true),
+    new Option('ESM-2 35M (balanced)','esm2-35m'),
+    new Option('ESM-2 8M (fastest)','esm2-8m'),
+    new Option('ProstT5 (encoder fp16)','prostt5'),
+    new Option('Demo · local simulation','demo')
+  )
+  text('model-note','Real FASTA paths run natively in Rust + ONNX Runtime + MMseqs2. Demo paths run local simulation.')
+  for(const id of ['offline','batch'])input(id).disabled=true
+  byId<HTMLSelectElement>('device').disabled=false
+  byId('advanced').querySelector('.hint')!.textContent='Native Rust + ONNX Runtime + MMseqs2 engine. Existing FASTA paths execute real inference.'
+  text('check','Check engine');text('resume','Resume task')
   button('check').onclick=async()=>{
     byId('check-log').hidden=false
-    try{await call('page');text('check-log','Tauri IPC and SQLite responded. Synthetic data only.')}
+    try{
+      await call('page')
+      const st=await invoke<Record<string,unknown>>('engine_status')
+      text('check-log','Tauri IPC, SQLite and '+String(st.engine||'vydra-engine')+' ready. CUDA: '+(st.cuda_available?'available':'CPU only'))
+    }
     catch(e){text('check-log',String(e))}
   }
   let target='source'

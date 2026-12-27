@@ -9,6 +9,7 @@ use vydra_engine::device::{build_ort_environment, DeviceMode};
 use vydra_engine::encoder::{EncoderKind, OnnxEncoder};
 use vydra_engine::fasta::parse_fasta_file;
 use vydra_engine::m4_mmseqs::M4MmseqsClassifier;
+use vydra_engine::report_html::{write_interactive_report, ReportMetadata};
 use vydra_engine::search::{NpyMatrix, VectorDtype};
 
 fn read_embeddings_npy(path: &PathBuf) -> Result<Vec<Vec<f32>>, String> {
@@ -154,14 +155,41 @@ fn main() {
                 writeln!(w, "{}", serde_json::to_string(p).unwrap()).unwrap();
             }
             w.flush().unwrap();
+            let inf_secs = t0.elapsed().as_secs_f64();
+            let report_dir = out_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+            let source_file = fasta_path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "input.fasta".to_string());
+            let html_path = write_interactive_report(
+                &preds,
+                &records,
+                report_dir,
+                &ReportMetadata {
+                    run_name: source_file.clone(),
+                    model_profile: args[3].clone(),
+                    device: format!("{:?}", engine.device),
+                    source_file,
+                    inference_seconds: inf_secs,
+                    started_at: format!(
+                        "{}",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs()
+                    ),
+                },
+            )
+            .unwrap_or_else(|e| {
+                eprintln!("Report error: {}", e);
+                process::exit(1);
+            });
             println!(
-                "Predicted {} proteins on {:?} in {:.3}s (embed={:.3}s, cascade+M4+search={:.3}s) -> {:?}",
+                "Predicted {} proteins on {:?} in {:.3}s (embed={:.3}s, cascade+M4+search={:.3}s) -> {:?} & {:?}",
                 preds.len(),
                 engine.device,
                 t0.elapsed().as_secs_f64(),
                 enc_s,
                 cls_s,
-                out_path
+                out_path,
+                html_path
             );
         }
         "test-m4" if args.len() >= 4 => {
