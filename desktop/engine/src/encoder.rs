@@ -1,4 +1,4 @@
-use crate::device::{query_cuda_vram, query_system_ram, DeviceMode, MemoryInfo};
+use crate::device::{query_cuda_vram, query_system_ram, session_execution_providers, DeviceMode, MemoryInfo};
 use crate::fasta::{chunk_sequence, SequenceRecord};
 use ort::environment::Environment;
 use ort::session::builder::GraphOptimizationLevel;
@@ -176,10 +176,17 @@ impl OnnxEncoder {
         device: DeviceMode,
     ) -> Result<Self, String> {
         let model_path = encoder_dir.join("model.onnx");
-        let session = Session::builder(env)
+        let mut builder = Session::builder(env)
             .map_err(|e| e.to_string())?
             .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        let eps = session_execution_providers(device);
+        if !eps.is_empty() {
+            builder = builder
+                .with_execution_providers(eps)
+                .map_err(|e| format!("Failed to configure ONNX encoder providers: {}", e))?;
+        }
+        let session = builder
             .commit_from_file(&model_path)
             .map_err(|e| format!("Failed to load ONNX encoder {:?}: {}", model_path, e))?;
 

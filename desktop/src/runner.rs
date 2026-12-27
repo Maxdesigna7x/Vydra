@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{State, WebviewWindow};
@@ -12,6 +13,9 @@ use vydra_engine::cascade::VydraCascadeEngine;
 use vydra_engine::device::{query_cuda_vram, DeviceMode};
 use vydra_engine::encoder::{EncoderKind, OnnxEncoder};
 use vydra_engine::fasta::{parse_fasta_file, SequenceRecord};
+use vydra_engine::installer::{
+    active_storage_dir, catalog_status, save_settings, start_install, InstallManager, VydraSettings,
+};
 use vydra_engine::report_html::{write_interactive_report, ReportMetadata};
 
 const FASTA_EXTS: [&str; 6] = ["faa", "fasta", "fa", "fas", "fna", "ffn"];
@@ -26,10 +30,18 @@ pub struct DesktopRun {
     pub model: String,
     pub device: String,
     pub status: String,
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub progress: f32,
+    #[serde(default)]
+    pub queue_position: Option<usize>,
     pub sequences: usize,
     pub elapsed_seconds: Option<f64>,
     pub error: Option<String>,
     pub created_at: u64,
+    #[serde(default)]
+    pub started_at: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,6 +56,12 @@ pub struct CreateRunInput {
     pub device: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct InstallInput {
+    pub storage_dir: String,
+    pub profiles: Vec<String>,
+}
+
 fn default_model() -> String {
     "esm2-150m".to_string()
 }
@@ -56,11 +74,12 @@ pub struct DesktopQueue {
     pub runs: Mutex<Vec<DesktopRun>>,
     pub queue: Mutex<VecDeque<String>>,
     pub wake: Condvar,
+    pub installer: Arc<InstallManager>,
 }
 
 impl DesktopQueue {
     pub fn open() -> Self {
-        let runs_root = home_dir().join(".local/share/vydra/desktop-runs");
+        let runs_root = active_storage_dir().join("desktop-runs");
         let _ = fs::create_dir_all(&runs_root);
         let mut existing = Vec::new();
         if let Ok(entries) = fs::read_dir(&runs_root) {
@@ -70,6 +89,7 @@ impl DesktopQueue {
                     if let Ok(mut rec) = serde_json::from_str::<DesktopRun>(&raw) {
                         if rec.status == "running" || rec.status == "queued" {
                             rec.status = "interrupted".to_string();
+                            rec.stage = "Interrupted".to_string();
                             save_run_meta(&runs_root, &rec);
                         }
                         existing.push(rec);
@@ -83,6 +103,43 @@ impl DesktopQueue {
             runs: Mutex::new(existing),
             queue: Mutex::new(VecDeque::new()),
             wake: Condvar::new(),
+            installer: Arc::new(InstallManager::default()),
+        }
+    }
+
+    pub fn ordered_runs(&self) -> Vec<DesktopRun> {
+        let queue_ids: Vec<String> = self.queue.lock().unwrap().iter().cloned().collect();
+        let runs = self.runs.lock().unwrap().clone();
+        let mut running = Vec::new();
+        let mut queued = Vec::new();
+        let mut rest = Vec::new();
+        for mut r in runs {
+            if r.status == "running" {
+                r.queue_position = None;
+                running.push(r);
+            } else if r.status == "queued" {
+                r.queue_position = queue_ids.iter().position(|id| id == &r.id).map(|i| i + 1);
+                queued.push(r);
+            } else {
+                r.queue_position = None;
+                rest.push(r);
+            }
+        }
+        queued.sort_by_key(|r| r.queue_position.unwrap_or(usize::MAX));
+        rest.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        running.extend(queued);
+        running.extend(rest);
+        running
+    }
+
+    fn set_stage(&self, run_id: &str, stage: &str, progress: f32, seqs: Option<usize>) {
+        let mut runs = self.runs.lock().unwrap();
+        if let Some(r) = runs.iter_mut().find(|r| r.id == run_id) {
+            r.stage = stage.to_string();
+            r.progress = progress;
+            if let Some(n) = seqs {
+                r.sequences = n;
+            }
         }
     }
 
@@ -90,7 +147,13 @@ impl DesktopQueue {
         let rec_opt = {
             let mut runs = self.runs.lock().unwrap();
             if let Some(r) = runs.iter_mut().find(|r| r.id == run_id) {
+                if r.status != "queued" {
+                    return;
+                }
                 r.status = "running".to_string();
+                r.stage = "Loading model & metadata…".to_string();
+                r.progress = 0.08;
+                r.started_at = Some(now_epoch());
                 save_run_meta(&self.runs_root, r);
                 Some(r.clone())
             } else {
@@ -100,11 +163,12 @@ impl DesktopQueue {
         let Some(rec) = rec_opt else { return };
 
         let t0 = Instant::now();
-        let outcome = run_real_job(
+        let outcome = run_real_job_with_progress(
             Path::new(&rec.input_path),
             Path::new(&rec.output_dir),
             &rec.model,
             &rec.device,
+            |stage, prog, seqs| self.set_stage(run_id, stage, prog, seqs),
         );
 
         let mut runs = self.runs.lock().unwrap();
@@ -112,6 +176,8 @@ impl DesktopQueue {
             match outcome {
                 Ok((html_path, secs, count)) => {
                     r.status = "completed".to_string();
+                    r.stage = "Completed".to_string();
+                    r.progress = 1.0;
                     r.sequences = count;
                     r.elapsed_seconds = Some(secs);
                     r.report_path = Some(html_path.to_string_lossy().into_owned());
@@ -119,6 +185,8 @@ impl DesktopQueue {
                 }
                 Err(err) => {
                     r.status = "failed".to_string();
+                    r.stage = "Failed".to_string();
+                    r.progress = 0.0;
                     r.elapsed_seconds = Some(t0.elapsed().as_secs_f64());
                     r.error = Some(err);
                 }
@@ -136,15 +204,18 @@ fn save_run_meta(runs_root: &Path, rec: &DesktopRun) {
     }
 }
 
+static RUN_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_run_id(ts: u64) -> String {
+    let seq = RUN_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("run_{}_{}", ts, seq)
+}
+
 fn now_epoch() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-}
-
-fn home_dir() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
 }
 
 fn find_first_existing(candidates: &[PathBuf]) -> Option<PathBuf> {
@@ -161,15 +232,14 @@ pub fn resolve_onnx_dir(model: &str) -> Result<PathBuf, String> {
     if let Ok(root) = std::env::var("VYDRA_ONNX_ROOT") {
         candidates.push(PathBuf::from(root).join(profile));
     }
-    let home = home_dir();
-    candidates.push(home.join(".local/share/vydra/onnx").join(profile));
+    candidates.push(active_storage_dir().join("onnx").join(profile));
     candidates.push(PathBuf::from("../Vydra/models/onnx").join(profile));
     candidates.push(PathBuf::from("models/onnx").join(profile));
 
     find_first_existing(&candidates).ok_or_else(|| {
         format!(
-            "ONNX model profile '{}' not found under ~/.local/share/vydra/onnx/{}",
-            profile, profile
+            "ONNX model profile '{}' is not installed. Open Models & Setup to download it.",
+            profile
         )
     })
 }
@@ -179,8 +249,7 @@ pub fn resolve_artifacts_dir() -> Result<PathBuf, String> {
     if let Ok(dir) = std::env::var("VYDRA_ARTIFACTS_DIR") {
         candidates.push(PathBuf::from(dir));
     }
-    let home = home_dir();
-    candidates.push(home.join(".local/share/vydra/artifacts"));
+    candidates.push(active_storage_dir().join("artifacts"));
     candidates.push(PathBuf::from("../Vydra/vydra_core/artifacts"));
     candidates.push(PathBuf::from("artifacts"));
 
@@ -189,7 +258,7 @@ pub fn resolve_artifacts_dir() -> Result<PathBuf, String> {
             return Ok(c.clone());
         }
     }
-    Err("vydra_metadata.sqlite not found in ~/.local/share/vydra/artifacts".to_string())
+    Err("vydra_metadata.sqlite not found. Open Models & Setup to install core data.".to_string())
 }
 
 pub fn resolve_m4_reference_dir() -> Option<PathBuf> {
@@ -197,8 +266,7 @@ pub fn resolve_m4_reference_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("VYDRA_M4_REFERENCE_DIR") {
         candidates.push(PathBuf::from(dir));
     }
-    let home = home_dir();
-    candidates.push(home.join(".local/share/vydra/m4_reference"));
+    candidates.push(active_storage_dir().join("m4_reference"));
     candidates.push(PathBuf::from("../Vydra/vydra_core/m4_reference"));
     candidates.push(PathBuf::from("m4_reference"));
     candidates
@@ -239,12 +307,16 @@ fn parse_kind(model: &str) -> EncoderKind {
     }
 }
 
-pub fn run_real_job(
+pub fn run_real_job_with_progress<F>(
     input: &Path,
     output_dir: &Path,
     model: &str,
     device: &str,
-) -> Result<(PathBuf, f64, usize), String> {
+    mut on_stage: F,
+) -> Result<(PathBuf, f64, usize), String>
+where
+    F: FnMut(&str, f32, Option<usize>),
+{
     let t0 = Instant::now();
     let kind = parse_kind(model);
     let onnx_dir = resolve_onnx_dir(model)?;
@@ -265,6 +337,7 @@ pub fn run_real_job(
     if records.is_empty() {
         return Err("No valid protein sequences found in input.".to_string());
     }
+    on_stage("Loading ONNX engine…", 0.15, Some(records.len()));
 
     let mut engine = VydraCascadeEngine::open_with_options(
         &onnx_dir,
@@ -273,15 +346,18 @@ pub fn run_real_job(
         dev_mode,
     )?;
 
+    on_stage("Generating embeddings…", 0.35, Some(records.len()));
     let embeddings = {
         let mut enc = OnnxEncoder::open(&engine.env, &onnx_dir.join("encoder"), kind, engine.device)?;
         enc.embed_records(&records, None)?
     };
 
+    on_stage("Classifying cascade & M4…", 0.72, Some(records.len()));
     let seq_ids: Vec<String> = records.iter().map(|r| r.seq_id.clone()).collect();
     let seqs: Vec<String> = records.iter().map(|r| r.sequence.clone()).collect();
     let preds = engine.classify_batch_with_sequences(&seq_ids, &embeddings, Some(&seqs))?;
 
+    on_stage("Building interactive report…", 0.92, Some(preds.len()));
     fs::create_dir_all(output_dir).map_err(|e| format!("Cannot create {:?}: {}", output_dir, e))?;
     let out_jsonl = output_dir.join("predicciones.jsonl");
     let mut writer = BufWriter::new(File::create(&out_jsonl).map_err(|e| e.to_string())?);
@@ -316,7 +392,7 @@ pub fn run_real_job(
 
 #[tauri::command]
 pub fn list_runs(state: State<Arc<DesktopQueue>>) -> Vec<DesktopRun> {
-    state.runs.lock().unwrap().clone()
+    state.ordered_runs()
 }
 
 #[tauri::command]
@@ -325,11 +401,7 @@ pub fn create_run(
     req: CreateRunInput,
 ) -> Result<DesktopRun, String> {
     let ts = now_epoch();
-    let ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .subsec_millis();
-    let id = format!("run_{}_{}", ts, ms);
+    let id = next_run_id(ts);
     let run_meta_dir = state.runs_root.join(&id);
     fs::create_dir_all(&run_meta_dir).map_err(|e| e.to_string())?;
 
@@ -376,16 +448,39 @@ pub fn create_run(
         model: req.model,
         device: req.device,
         status: "queued".to_string(),
+        stage: "Queued".to_string(),
+        progress: 0.0,
+        queue_position: None,
         sequences: 0,
         elapsed_seconds: None,
         error: None,
         created_at: ts,
+        started_at: None,
     };
     save_run_meta(&state.runs_root, &rec);
     state.runs.lock().unwrap().insert(0, rec.clone());
     state.queue.lock().unwrap().push_back(id);
     state.wake.notify_one();
     Ok(rec)
+}
+
+#[tauri::command]
+pub fn cancel_run(state: State<Arc<DesktopQueue>>, id: String) -> Result<(), String> {
+    let mut q = state.queue.lock().unwrap();
+    let mut runs = state.runs.lock().unwrap();
+    if let Some(r) = runs.iter_mut().find(|r| r.id == id) {
+        if r.status == "queued" {
+            q.retain(|qid| qid != &id);
+            r.status = "cancelled".to_string();
+            r.stage = "Cancelled".to_string();
+            save_run_meta(&state.runs_root, r);
+            Ok(())
+        } else {
+            Err("Only queued runs can be cancelled".to_string())
+        }
+    } else {
+        Err("Run not found".to_string())
+    }
 }
 
 #[tauri::command]
@@ -404,6 +499,31 @@ pub fn delete_run(state: State<Arc<DesktopQueue>>, id: String) -> Result<(), Str
     } else {
         Err("Run not found".to_string())
     }
+}
+
+#[tauri::command]
+pub fn setup_status(state: State<Arc<DesktopQueue>>) -> Value {
+    let prog = state.installer.progress.lock().unwrap().clone();
+    catalog_status(&active_storage_dir(), &prog)
+}
+
+#[tauri::command]
+pub fn set_storage_dir(state: State<Arc<DesktopQueue>>, storage_dir: String) -> Result<Value, String> {
+    save_settings(&VydraSettings { storage_dir })?;
+    let prog = state.installer.progress.lock().unwrap().clone();
+    Ok(catalog_status(&active_storage_dir(), &prog))
+}
+
+#[tauri::command]
+pub fn start_model_install(
+    state: State<Arc<DesktopQueue>>,
+    req: InstallInput,
+) -> Result<(), String> {
+    start_install(
+        state.installer.clone(),
+        PathBuf::from(req.storage_dir),
+        req.profiles,
+    )
 }
 
 fn open_with_system(target: &str) -> Result<(), String> {
@@ -498,7 +618,7 @@ pub fn pick_fasta_folder(window: WebviewWindow) -> Result<Option<String>, String
 pub fn pick_output_folder(window: WebviewWindow) -> Result<Option<String>, String> {
     let parent = window.gtk_window().map_err(|e| e.to_string())?;
     let dialog = gtk::FileChooserNative::new(
-        Some("Select output folder"),
+        Some("Select folder"),
         Some(&parent),
         gtk::FileChooserAction::SelectFolder,
         Some("Select"),

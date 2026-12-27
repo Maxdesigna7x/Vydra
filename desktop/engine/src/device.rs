@@ -2,6 +2,10 @@ use ort::environment::Environment;
 use ort::ep::ExecutionProviderDispatch;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Once, OnceLock};
+
+static SHARED_ORT_ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
+static CUDA_PRELOAD: Once = Once::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceMode {
@@ -134,8 +138,26 @@ fn try_preload_cuda() -> bool {
     cuda_dir.is_some()
 }
 
-pub fn build_ort_environment(requested: DeviceMode) -> Result<(Environment, DeviceMode), String> {
+pub fn session_execution_providers(device: DeviceMode) -> Vec<ExecutionProviderDispatch> {
     let mut providers: Vec<ExecutionProviderDispatch> = Vec::new();
+    #[cfg(feature = "cuda")]
+    {
+        if let DeviceMode::Cuda(dev_id) = device {
+            CUDA_PRELOAD.call_once(|| {
+                try_preload_cuda();
+            });
+            let cuda_ep = ort::ep::CUDA::default()
+                .with_device_id(dev_id)
+                .with_arena_extend_strategy(ort::ep::ArenaExtendStrategy::SameAsRequested)
+                .with_tf32(true);
+            providers.push(cuda_ep.build());
+        }
+    }
+    let _ = device;
+    providers
+}
+
+pub fn build_ort_environment(requested: DeviceMode) -> Result<(Environment, DeviceMode), String> {
     let mut resolved = DeviceMode::Cpu;
 
     #[cfg(feature = "cuda")]
@@ -147,17 +169,9 @@ pub fn build_ort_environment(requested: DeviceMode) -> Result<(Environment, Devi
             };
             let has_gpu = query_cuda_vram(dev_id).is_some();
             if has_gpu {
-                try_preload_cuda();
-                let cuda_ep = ort::ep::CUDA::default()
-                    .with_device_id(dev_id)
-                    .with_arena_extend_strategy(ort::ep::ArenaExtendStrategy::SameAsRequested)
-                    .with_tf32(true);
-                let ep_dispatch = if matches!(requested, DeviceMode::Cuda(_)) {
-                    cuda_ep.build().error_on_failure()
-                } else {
-                    cuda_ep.build()
-                };
-                providers.push(ep_dispatch);
+                CUDA_PRELOAD.call_once(|| {
+                    try_preload_cuda();
+                });
                 resolved = DeviceMode::Cuda(dev_id);
             } else if matches!(requested, DeviceMode::Cuda(_)) {
                 return Err(format!("CUDA device {} requested but no NVIDIA GPU was detected.", dev_id));
@@ -172,13 +186,14 @@ pub fn build_ort_environment(requested: DeviceMode) -> Result<(Environment, Devi
         }
     }
 
-    let mut builder = ort::init().with_name("vydra");
-    if !providers.is_empty() {
-        builder = builder.with_execution_providers(providers);
-    }
-    let env = builder
-        .build()
-        .map_err(|e| format!("Failed to initialize ONNX Runtime environment: {}", e))?;
+    let env = SHARED_ORT_ENV
+        .get_or_init(|| {
+            ort::init()
+                .with_name("vydra")
+                .build()
+                .map_err(|e| format!("Failed to initialize ONNX Runtime environment: {}", e))
+        })
+        .clone()?;
     Ok((env, resolved))
 }
 

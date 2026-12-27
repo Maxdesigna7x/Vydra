@@ -1,4 +1,4 @@
-use crate::device::{build_ort_environment, DeviceMode};
+use crate::device::{build_ort_environment, session_execution_providers, DeviceMode};
 use crate::m4_mmseqs::{M4AlignmentHit, M4MmseqsClassifier};
 use crate::metadata::MetadataStore;
 use crate::search::PrototypeBank;
@@ -99,10 +99,17 @@ impl VydraCascadeEngine {
     fn get_session(&mut self, model_name: &str) -> Result<&mut Session, String> {
         if !self.sessions.contains_key(model_name) {
             let path = self.onnx_dir.join("heads").join(format!("{}.onnx", model_name));
-            let session = Session::builder(&self.env)
+            let mut builder = Session::builder(&self.env)
                 .map_err(|e| e.to_string())?
                 .with_optimization_level(GraphOptimizationLevel::Level3)
-                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            let eps = session_execution_providers(self.device);
+            if !eps.is_empty() {
+                builder = builder
+                    .with_execution_providers(eps)
+                    .map_err(|e| format!("Failed to configure ONNX head providers: {}", e))?;
+            }
+            let session = builder
                 .commit_from_file(&path)
                 .map_err(|e| format!("Failed to load ONNX {:?}: {}", path, e))?;
             self.sessions.insert(model_name.to_string(), session);
