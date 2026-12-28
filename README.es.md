@@ -56,20 +56,12 @@ cd vydra-0.4.0-linux-x86_64
 Luego abre la app (`vydra-desktop` o **Vydra** desde tu menú de aplicaciones). Al iniciar por primera vez, el asistente integrado **Models &amp; installation** te permite elegir la carpeta de instalación y descargar los datos core y los modelos ONNX desde Hugging Face.
 
 <details>
-<summary><strong>Compilar desde código fuente (Rust) o usar la versión legacy Python / Conda</strong></summary>
+<summary><strong>Compilar desde código fuente (Rust)</strong></summary>
 
-**Compilar binarios nativos en Rust:**
 ```bash
 git clone https://github.com/Maxdesigna7x/Vydra.git
 cd Vydra/desktop/engine && cargo build --release --bin vydra-engine --bin vydra-server
 cd .. && cargo build --release
-```
-
-**CLI legacy Python / Conda (`vydra_core/`):**
-```bash
-conda env create -f environment.yml   # o environment-cpu.yml
-conda activate vydra
-./vydra doctor
 ```
 
 </details>

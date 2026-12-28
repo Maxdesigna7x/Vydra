@@ -1,9 +1,0 @@
-# PyTorch, CUDA and GPU FAISS are installed by environment.yml.
-# Do not install faiss-cpu or replace the Conda PyTorch build with pip.
-numpy>=1.24
-pandas>=2.0
-transformers>=4.40
-huggingface-hub>=0.23
-sentencepiece>=0.2
-protobuf>=4.25
-matplotlib>=3.7

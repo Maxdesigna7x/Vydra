@@ -1,2 +1,0 @@
-# Optional: static PNG/SVG plots in inference_report.py (interactive HTML works without it).
-matplotlib>=3.7

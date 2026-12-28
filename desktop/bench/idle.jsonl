@@ -1,3 +1,0 @@
-{"app": "electron", "n": 1000, "seconds": 12, "warmup": 5, "interactive_ms": 525.97, "pss_mib": 387.66, "cpu_pct": 3.33, "readable": 8, "processes": 8, "rows": 1000, "ready": 295.8999999994412, "details": 65.90000000037253, "width": 1220, "height": 870}
-{"app": "tauri", "n": 1000, "seconds": 12, "warmup": 5, "interactive_ms": 566.75, "pss_mib": 344.64, "cpu_pct": 19.24, "readable": 3, "processes": 3, "rows": 1000, "ready": 249, "details": 128, "width": 1220, "height": 870}
-{"app": "native", "n": 1000, "seconds": 12, "warmup": 5, "interactive_ms": 368.13, "pss_mib": 289.08, "cpu_pct": 0.16, "readable": 3, "processes": 3, "details": 48, "height": 870, "ready": 118, "rows": 50, "width": 1220}
