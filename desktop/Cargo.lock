@@ -4240,6 +4240,7 @@ dependencies = [
  "tempfile",
  "tiny_http",
  "vydra-engine",
+ "webkit2gtk",
 ]
 
 [[package]]

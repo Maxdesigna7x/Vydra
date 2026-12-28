@@ -43,7 +43,9 @@
   --chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23686865' d='M2.5 4.25 6 7.75l3.5-3.5.7.7L6 9.15 1.8 4.95z'/%3E%3C/svg%3E");
 }
 *{box-sizing:border-box}
-html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px/1.5 var(--font);-webkit-font-smoothing:antialiased}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px/1.5 var(--font);-webkit-font-smoothing:antialiased;overscroll-behavior:none;scroll-behavior:auto}
+header,.panel-head,label,.btn,.seg,.run-card,.model-row{user-select:none;-webkit-user-select:none}
+.run-err,.error-box,input,textarea{user-select:text;-webkit-user-select:text}
 .shell{max-width:960px;width:100%;margin:0 auto;padding:22px 20px 44px}
 
 header{
@@ -74,6 +76,7 @@ h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-0.02em}
   border:1px solid var(--border);
   border-radius:var(--radius);
   padding:20px;
+  contain:layout style;
 }
 .panel-head{
   display:flex;
@@ -102,10 +105,10 @@ h2{margin:0;font-size:15px;font-weight:600;letter-spacing:-0.01em}
   justify-content:center;
   gap:6px;
   text-decoration:none;
-  transition:background .12s,border-color .12s,opacity .12s;
   white-space:nowrap;
 }
 .btn:hover:not(:disabled){background:var(--surface-2);border-color:var(--border-strong)}
+.btn:active:not(:disabled){transform:translateY(0.5px)}
 .btn:disabled{opacity:.42;cursor:not-allowed}
 .btn-primary{
   background:var(--accent);
@@ -137,7 +140,6 @@ select,input[type=text],textarea{
   padding:8px 11px;
   font:13px/1.4 var(--font);
   outline:none;
-  transition:border-color .15s;
 }
 select{
   padding-right:32px;
@@ -179,7 +181,6 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
   padding:26px 16px;
   text-align:center;
   cursor:pointer;
-  transition:border-color .15s,background .15s;
 }
 .dropzone:hover,.dropzone.drag{border-color:var(--text);background:var(--surface-2)}
 .dropzone strong{display:block;font-size:13.5px;font-weight:500;margin-bottom:4px}
@@ -239,7 +240,7 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
   align-items:center;
   gap:16px;
   flex-wrap:wrap;
-  transition:border-color .15s;
+  contain:layout style;
 }
 .run-card.running{border-color:color-mix(in srgb,var(--run) 55%,var(--border))}
 .run-left{min-width:0;flex:1}
@@ -670,7 +671,7 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
     setError('');
     setSetupError('');
     if (name === 'setup') void refreshSetup();
-    if (name === 'new') void loadStatus();
+    if (name === 'new' && !statusLoaded) void loadStatus();
   }
 
   $('nav-new-btn').onclick = () => showView('new');
@@ -796,9 +797,11 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
   }
 
   // Engine status
+  let statusLoaded = false;
   async function loadStatus() {
     try {
       const st = await api.status();
+      statusLoaded = true;
       const gpu = st.cuda_available
         ? `CUDA (${st.gpu_free_mib} / ${st.gpu_total_mib} MiB free)`
         : 'CPU only';
@@ -1143,9 +1146,10 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
   void refreshSetup();
   void refreshRuns();
   setInterval(() => {
-    void refreshRuns();
+    const hasActiveRun = cachedRuns.some(r => r.status === 'running' || r.status === 'queued');
+    if (!IS_TAURI || hasActiveRun) void refreshRuns();
     if (activeView === 'setup') void refreshSetup();
-  }, 1500);
+  }, 1000);
 })();
 </script>
 </body>

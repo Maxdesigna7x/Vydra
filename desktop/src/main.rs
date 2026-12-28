@@ -5,8 +5,9 @@ mod runner;
 mod store;
 
 use runner::DesktopQueue;
-use std::sync::Arc;
 use tauri::{WebviewUrl, WebviewWindowBuilder};
+#[cfg(target_os = "linux")]
+use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
 
 fn main() {
     let queue = DesktopQueue::open();
@@ -40,6 +41,16 @@ fn main() {
                     matches!(u.host_str(), Some("localhost" | "tauri.localhost" | "127.0.0.1"))
                 })
                 .build()?;
+
+            #[cfg(target_os = "linux")]
+            let _ = window.with_webview(|webview| {
+                let wv = webview.inner();
+                if let Some(settings) = wv.settings() {
+                    settings.set_enable_smooth_scrolling(false);
+                    settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
+                    settings.set_enable_back_forward_navigation_gestures(false);
+                }
+            });
 
             std::thread::spawn(move || loop {
                 let next_id = {

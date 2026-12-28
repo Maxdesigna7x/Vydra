@@ -6,8 +6,8 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{State, WebviewWindow};
 use tiny_http::{Header, Response, Server, StatusCode};
 use vydra_engine::cascade::VydraCascadeEngine;
@@ -737,33 +737,53 @@ pub fn pick_and_open_report(
     Ok(None)
 }
 
-#[tauri::command]
-pub fn engine_status() -> Value {
-    let gpu = query_cuda_vram(0);
-    let profiles: Vec<Value> = ["esm2-150m", "esm2-35m", "esm2-8m", "prostt5"]
-        .iter()
-        .map(|&id| {
-            let dir = resolve_onnx_dir(id).ok();
-            let installed = dir
-                .as_ref()
-                .map(|d| d.join("encoder/model.onnx").is_file() && d.join("label_classes.json").is_file())
-                .unwrap_or(false);
-            json!({
-                "id": id,
-                "installed": installed,
-                "path": dir.map(|d| d.to_string_lossy().into_owned()),
-            })
-        })
-        .collect();
+fn cached_cuda_vram() -> Option<vydra_engine::device::MemoryInfo> {
+    static CACHE: OnceLock<Mutex<(Instant, Option<vydra_engine::device::MemoryInfo>)>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| {
+        Mutex::new((
+            Instant::now() - Duration::from_secs(60),
+            None,
+        ))
+    });
+    let mut guard = lock.lock().unwrap();
+    if guard.0.elapsed() >= Duration::from_secs(10) {
+        guard.1 = query_cuda_vram(0);
+        guard.0 = Instant::now();
+    }
+    guard.1
+}
 
-    json!({
-        "engine": "vydra-engine (Rust + ONNX Runtime + MMseqs2)",
-        "default_model": "esm2-150m",
-        "cuda_available": gpu.is_some(),
-        "gpu_free_mib": gpu.map(|m| m.free_bytes / (1024 * 1024)),
-        "gpu_total_mib": gpu.map(|m| m.total_bytes / (1024 * 1024)),
-        "metadata_sqlite": resolve_artifacts_dir().ok().map(|p| p.join("vydra_metadata.sqlite").to_string_lossy().into_owned()),
-        "m4_mmseqs_reference": resolve_m4_reference_dir().map(|p| p.to_string_lossy().into_owned()),
-        "profiles": profiles,
+#[tauri::command]
+pub async fn engine_status() -> Value {
+    tauri::async_runtime::spawn_blocking(|| {
+        let gpu = cached_cuda_vram();
+        let profiles: Vec<Value> = ["esm2-150m", "esm2-35m", "esm2-8m", "prostt5"]
+            .iter()
+            .map(|&id| {
+                let dir = resolve_onnx_dir(id).ok();
+                let installed = dir
+                    .as_ref()
+                    .map(|d| d.join("encoder/model.onnx").is_file() && d.join("label_classes.json").is_file())
+                    .unwrap_or(false);
+                json!({
+                    "id": id,
+                    "installed": installed,
+                    "path": dir.map(|d| d.to_string_lossy().into_owned()),
+                })
+            })
+            .collect();
+
+        json!({
+            "engine": "vydra-engine (Rust + ONNX Runtime + MMseqs2)",
+            "default_model": "esm2-150m",
+            "cuda_available": gpu.is_some(),
+            "gpu_free_mib": gpu.map(|m| m.free_bytes / (1024 * 1024)),
+            "gpu_total_mib": gpu.map(|m| m.total_bytes / (1024 * 1024)),
+            "metadata_sqlite": resolve_artifacts_dir().ok().map(|p| p.join("vydra_metadata.sqlite").to_string_lossy().into_owned()),
+            "m4_mmseqs_reference": resolve_m4_reference_dir().map(|p| p.to_string_lossy().into_owned()),
+            "profiles": profiles,
+        })
     })
+    .await
+    .unwrap_or_else(|_| json!({"error": "engine_status task failed"}))
 }

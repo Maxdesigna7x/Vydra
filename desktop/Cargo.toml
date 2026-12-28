@@ -8,6 +8,7 @@ tauri-build = "2"
 tauri = { version = "2", features = ["custom-protocol"] }
 serde_json = { version = "1", features = ["raw_value"] }
 gtk = "0.19"
+webkit2gtk = "3.1"
 regex = "1"
 rusqlite = "0.37"
 csv = "1.4"
