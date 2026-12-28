@@ -11,7 +11,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 use vydra_engine::cascade::VydraCascadeEngine;
 use vydra_engine::device::{query_cuda_vram, DeviceMode};
-use vydra_engine::encoder::{EncoderKind, OnnxEncoder};
+use vydra_engine::encoder::{EmbedProgress, EncoderKind, OnnxEncoder};
 use vydra_engine::fasta::parse_fasta_file;
 use vydra_engine::installer::{
     active_storage_dir, catalog_status, save_settings, start_install, InstallManager, VydraSettings,
@@ -31,6 +31,10 @@ struct RunRecord {
     stage: String,
     #[serde(default)]
     progress: f32,
+    #[serde(default)]
+    done_sequences: usize,
+    #[serde(default)]
+    seqs_per_sec: Option<f64>,
     #[serde(default)]
     queue_position: Option<usize>,
     sequences: usize,
@@ -180,6 +184,21 @@ fn update_stage(state: &ServerState, run_id: &str, stage: &str, progress: f32, s
     }
 }
 
+fn update_embed_progress(state: &ServerState, run_id: &str, p: EmbedProgress) {
+    let mut runs = state.runs.lock().unwrap();
+    if let Some(r) = runs.iter_mut().find(|r| r.id == run_id) {
+        r.stage = "Encoding sequences".to_string();
+        r.done_sequences = p.done_seqs;
+        r.sequences = p.total_seqs;
+        r.progress = p.progress;
+        r.seqs_per_sec = if p.seqs_per_sec > 0.0 {
+            Some((p.seqs_per_sec * 10.0).round() / 10.0)
+        } else {
+            None
+        };
+    }
+}
+
 fn execute_run(state: &ServerState, run_id: &str) {
     let rec_opt = {
         let mut runs = state.runs.lock().unwrap();
@@ -216,7 +235,7 @@ fn execute_run(state: &ServerState, run_id: &str) {
         if records.is_empty() {
             return Err("No valid protein sequences found in FASTA input.".to_string());
         }
-        update_stage(state, run_id, "Loading ONNX engine…", 0.15, Some(records.len()));
+        update_stage(state, run_id, "Loading ONNX engine…", 0.0, Some(records.len()));
 
         let dev_mode = DeviceMode::parse(&rec.device).unwrap_or(DeviceMode::Auto);
         let mut engine = VydraCascadeEngine::open_with_options(
@@ -225,17 +244,16 @@ fn execute_run(state: &ServerState, run_id: &str) {
             state.m4_ref_dir().as_deref(),
             dev_mode,
         )?;
-        update_stage(state, run_id, "Generating embeddings…", 0.35, Some(records.len()));
         let embeddings = {
             let mut enc = OnnxEncoder::open(&engine.env, &onnx_dir.join("encoder"), kind, engine.device)?;
-            enc.embed_records(&records, None)?
+            let mut cb = |p: EmbedProgress| update_embed_progress(state, run_id, p);
+            enc.embed_records_with_progress(&records, None, Some(&mut cb))?
         };
-        update_stage(state, run_id, "Classifying cascade & M4…", 0.72, Some(records.len()));
+        update_stage(state, run_id, "Classifying & building report…", 1.0, Some(records.len()));
         let seq_ids: Vec<String> = records.iter().map(|r| r.seq_id.clone()).collect();
         let seqs: Vec<String> = records.iter().map(|r| r.sequence.clone()).collect();
         let preds = engine.classify_batch_with_sequences(&seq_ids, &embeddings, Some(&seqs))?;
 
-        update_stage(state, run_id, "Building interactive report…", 0.92, Some(preds.len()));
         let jsonl_path = run_dir.join("predicciones.jsonl");
         {
             let mut w = BufWriter::new(File::create(&jsonl_path).map_err(|e| e.to_string())?);
@@ -484,6 +502,8 @@ fn main() {
                 status: "queued".to_string(),
                 stage: "Queued".to_string(),
                 progress: 0.0,
+                done_sequences: 0,
+                seqs_per_sec: None,
                 queue_position: None,
                 sequences: 0,
                 elapsed_seconds: None,

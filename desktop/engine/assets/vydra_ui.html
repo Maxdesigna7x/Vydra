@@ -382,6 +382,7 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
       <span>Core data or models are not installed yet. Configure where and what to install to start running Vydra.</span>
       <button type="button" class="btn btn-primary btn-xs" id="banner-setup-btn">Open setup</button>
     </div>
+    <div class="error-box" id="runs-error" style="margin-top:0;margin-bottom:14px" hidden></div>
 
     <div class="panel">
       <div class="panel-head">
@@ -657,7 +658,7 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
   }
   $('back-from-report').onclick = closeReportOverlay;
   $('report-open-browser-btn').onclick = () => {
-    api.openInExternalBrowser(currentReportUrl, currentReportPath).catch(e => alert(String(e)));
+    api.openInExternalBrowser(currentReportUrl, currentReportPath).catch(e => setRunsError(String(e)));
   };
 
   // Navigation between the 3 views: 'runs' | 'new' | 'setup'
@@ -685,6 +686,14 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
   // Errors
   function setError(msg) { const e = $('form-error'); e.textContent = msg || ''; e.hidden = !msg; }
   function setSetupError(msg) { const e = $('setup-error'); e.textContent = msg || ''; e.hidden = !msg; }
+  function setRunsError(msg) { const e = $('runs-error'); e.textContent = msg || ''; e.hidden = !msg; }
+
+  // Keyboard shortcut: Escape closes Report overlay or returns to Runs
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('view-report').hidden) { closeReportOverlay(); return; }
+    if (activeView !== 'runs') showView('runs');
+  });
 
   // New task input state
   let inputMode = 'file';
@@ -835,12 +844,16 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
 
   // Setup & Models view
   let setupCheckedOnce = false;
-  let selectedProfiles = new Set(['esm2-150m']);
+  let selectedProfiles = new Set();
 
   function renderSetup(data) {
     $('setup-banner').hidden = !data.needs_setup;
     if (!$('storage-dir').value || document.activeElement !== $('storage-dir')) {
       $('storage-dir').value = data.storage_dir || '';
+    }
+    if (!setupCheckedOnce) {
+      const def = (data.profiles || []).find(p => p.id === 'esm2-150m');
+      if (def && !def.installed) selectedProfiles.add('esm2-150m');
     }
 
     const list = $('setup-model-list');
@@ -1015,8 +1028,17 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
 
       if (r.status === 'running') {
         const elapsed = r.started_at ? Math.max(0, nowSec - r.started_at) : 0;
+        const pct = Math.round(Math.max(0, Math.min(1, r.progress || 0)) * 100);
         stMain.innerHTML = `<span class="dot run"></span><span>Running · ${r.stage || 'Processing…'}</span>`;
-        stMeta.textContent = `Elapsed ${elapsed}s`;
+        const parts = [];
+        if (r.sequences > 0) {
+          parts.push(`${(r.done_sequences || 0).toLocaleString()} / ${r.sequences.toLocaleString()} seqs (${pct}%)`);
+        }
+        if (typeof r.seqs_per_sec === 'number' && r.seqs_per_sec > 0) {
+          parts.push(`${r.seqs_per_sec.toFixed(1)} seq/s`);
+        }
+        parts.push(`Elapsed ${elapsed}s`);
+        stMeta.textContent = parts.join(' · ');
       } else if (r.status === 'queued') {
         stMain.innerHTML = `<span class="dot wait"></span><span>Queued${r.queue_position ? ' · ' + r.queue_position : ''}</span>`;
         stMeta.textContent = formatTime(r.created_at);
@@ -1035,7 +1057,7 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
         repBtn.type = 'button';
         repBtn.className = 'btn btn-xs';
         repBtn.textContent = 'Report';
-        repBtn.onclick = () => api.openReport(r).catch(e => alert(String(e)));
+        repBtn.onclick = () => api.openReport(r).catch(e => setRunsError(String(e)));
         right.appendChild(repBtn);
 
         if (IS_TAURI && r.output_dir) {
@@ -1043,7 +1065,7 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
           dirBtn.type = 'button';
           dirBtn.className = 'btn btn-xs';
           dirBtn.textContent = 'Folder';
-          dirBtn.onclick = () => api.openFolder(r).catch(e => alert(String(e)));
+          dirBtn.onclick = () => api.openFolder(r).catch(e => setRunsError(String(e)));
           right.appendChild(dirBtn);
         } else if (!IS_TAURI) {
           const jLink = document.createElement('a');
@@ -1061,7 +1083,8 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
         cancelBtn.className = 'btn btn-xs';
         cancelBtn.textContent = 'Cancel';
         cancelBtn.onclick = async () => {
-          try { await api.cancelRun(r.id); await refreshRuns(); } catch (e) { alert(String(e)); }
+          setRunsError('');
+          try { await api.cancelRun(r.id); await refreshRuns(); } catch (e) { setRunsError(String(e)); }
         };
         right.appendChild(cancelBtn);
       }
@@ -1073,7 +1096,8 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
         delBtn.title = 'Remove';
         delBtn.textContent = '×';
         delBtn.onclick = async () => {
-          try { await api.deleteRun(r.id); await refreshRuns(); } catch (e) { alert(String(e)); }
+          setRunsError('');
+          try { await api.deleteRun(r.id); await refreshRuns(); } catch (e) { setRunsError(String(e)); }
         };
         right.appendChild(delBtn);
       }
@@ -1085,7 +1109,8 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
         track.className = 'progress-track';
         const fill = document.createElement('div');
         fill.className = 'progress-fill';
-        fill.style.width = Math.max(8, Math.round((r.progress || 0.1) * 100)) + '%';
+        const pct = Math.round(Math.max(0, Math.min(1, r.progress || 0)) * 100);
+        fill.style.width = pct + '%';
         track.appendChild(fill);
         card.appendChild(track);
       }
@@ -1149,7 +1174,7 @@ textarea{min-height:160px;resize:vertical;font:12.5px/1.5 var(--mono)}
     const hasActiveRun = cachedRuns.some(r => r.status === 'running' || r.status === 'queued');
     if (!IS_TAURI || hasActiveRun) void refreshRuns();
     if (activeView === 'setup') void refreshSetup();
-  }, 1000);
+  }, 500);
 })();
 </script>
 </body>

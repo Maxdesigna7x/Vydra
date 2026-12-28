@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 #[allow(dead_code)]
 mod report;
 mod runner;
@@ -13,9 +14,12 @@ fn main() {
     let queue = DesktopQueue::open();
     let worker_queue = queue.clone();
 
-    tauri::Builder::default()
-        .manage(report::Reader::default())
-        .manage(queue)
+    let mut builder = tauri::Builder::default().manage(queue);
+    #[cfg(target_os = "linux")]
+    {
+        builder = builder.manage(report::Reader::default());
+    }
+    builder
         .invoke_handler(tauri::generate_handler![
             runner::engine_status,
             runner::list_runs,

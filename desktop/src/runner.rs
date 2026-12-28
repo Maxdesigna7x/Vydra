@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -12,7 +13,7 @@ use tauri::{State, WebviewWindow};
 use tiny_http::{Header, Response, Server, StatusCode};
 use vydra_engine::cascade::VydraCascadeEngine;
 use vydra_engine::device::{query_cuda_vram, DeviceMode};
-use vydra_engine::encoder::{EncoderKind, OnnxEncoder};
+use vydra_engine::encoder::{EmbedProgress, EncoderKind, OnnxEncoder};
 use vydra_engine::fasta::{parse_fasta_file, SequenceRecord};
 use vydra_engine::installer::{
     active_storage_dir, catalog_status, save_settings, start_install, InstallManager, VydraSettings,
@@ -37,6 +38,10 @@ pub struct DesktopRun {
     pub stage: String,
     #[serde(default)]
     pub progress: f32,
+    #[serde(default)]
+    pub done_sequences: usize,
+    #[serde(default)]
+    pub seqs_per_sec: Option<f64>,
     #[serde(default)]
     pub queue_position: Option<usize>,
     pub sequences: usize,
@@ -207,6 +212,21 @@ impl DesktopQueue {
         }
     }
 
+    fn set_embed_progress(&self, run_id: &str, p: EmbedProgress) {
+        let mut runs = self.runs.lock().unwrap();
+        if let Some(r) = runs.iter_mut().find(|r| r.id == run_id) {
+            r.stage = "Encoding sequences".to_string();
+            r.done_sequences = p.done_seqs;
+            r.sequences = p.total_seqs;
+            r.progress = p.progress;
+            r.seqs_per_sec = if p.seqs_per_sec > 0.0 {
+                Some((p.seqs_per_sec * 10.0).round() / 10.0)
+            } else {
+                None
+            };
+        }
+    }
+
     pub fn execute_one(&self, run_id: &str) {
         let rec_opt = {
             let mut runs = self.runs.lock().unwrap();
@@ -215,8 +235,10 @@ impl DesktopQueue {
                     return;
                 }
                 r.status = "running".to_string();
-                r.stage = "Loading model & metadata…".to_string();
-                r.progress = 0.08;
+                r.stage = "Loading model…".to_string();
+                r.progress = 0.0;
+                r.done_sequences = 0;
+                r.seqs_per_sec = None;
                 r.started_at = Some(now_epoch());
                 save_run_meta(&self.runs_root, r);
                 Some(r.clone())
@@ -233,6 +255,7 @@ impl DesktopQueue {
             &rec.model,
             &rec.device,
             |stage, prog, seqs| self.set_stage(run_id, stage, prog, seqs),
+            |ep| self.set_embed_progress(run_id, ep),
         );
 
         let mut runs = self.runs.lock().unwrap();
@@ -371,15 +394,17 @@ fn parse_kind(model: &str) -> EncoderKind {
     }
 }
 
-pub fn run_real_job_with_progress<F>(
+pub fn run_real_job_with_progress<F, P>(
     input: &Path,
     output_dir: &Path,
     model: &str,
     device: &str,
     mut on_stage: F,
+    mut on_embed: P,
 ) -> Result<(PathBuf, f64, usize), String>
 where
     F: FnMut(&str, f32, Option<usize>),
+    P: FnMut(EmbedProgress),
 {
     let t0 = Instant::now();
     let kind = parse_kind(model);
@@ -401,7 +426,7 @@ where
     if records.is_empty() {
         return Err("No valid protein sequences found in input.".to_string());
     }
-    on_stage("Loading ONNX engine…", 0.15, Some(records.len()));
+    on_stage("Loading ONNX engine…", 0.0, Some(records.len()));
 
     let mut engine = VydraCascadeEngine::open_with_options(
         &onnx_dir,
@@ -410,18 +435,16 @@ where
         dev_mode,
     )?;
 
-    on_stage("Generating embeddings…", 0.35, Some(records.len()));
     let embeddings = {
         let mut enc = OnnxEncoder::open(&engine.env, &onnx_dir.join("encoder"), kind, engine.device)?;
-        enc.embed_records(&records, None)?
+        enc.embed_records_with_progress(&records, None, Some(&mut on_embed))?
     };
 
-    on_stage("Classifying cascade & M4…", 0.72, Some(records.len()));
+    on_stage("Classifying & building report…", 1.0, Some(records.len()));
     let seq_ids: Vec<String> = records.iter().map(|r| r.seq_id.clone()).collect();
     let seqs: Vec<String> = records.iter().map(|r| r.sequence.clone()).collect();
     let preds = engine.classify_batch_with_sequences(&seq_ids, &embeddings, Some(&seqs))?;
 
-    on_stage("Building interactive report…", 0.92, Some(preds.len()));
     fs::create_dir_all(output_dir).map_err(|e| format!("Cannot create {:?}: {}", output_dir, e))?;
     let out_jsonl = output_dir.join("predicciones.jsonl");
     let mut writer = BufWriter::new(File::create(&out_jsonl).map_err(|e| e.to_string())?);
@@ -515,6 +538,8 @@ pub fn create_run(
         status: "queued".to_string(),
         stage: "Queued".to_string(),
         progress: 0.0,
+        done_sequences: 0,
+        seqs_per_sec: None,
         queue_position: None,
         sequences: 0,
         elapsed_seconds: None,
@@ -635,69 +660,103 @@ pub fn open_folder(path: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn pick_fasta_file(window: WebviewWindow) -> Result<Option<String>, String> {
-    let parent = window.gtk_window().map_err(|e| e.to_string())?;
-    let dialog = gtk::FileChooserNative::new(
-        Some("Select protein FASTA file"),
-        Some(&parent),
-        gtk::FileChooserAction::Open,
-        Some("Select"),
-        Some("Cancel"),
-    );
-    let filter = gtk::FileFilter::new();
-    filter.set_name(Some("Protein FASTA (*.faa, *.fasta, *.fa, *.fas)"));
-    for pat in ["*.faa", "*.fasta", "*.fa", "*.fas", "*.fna", "*.txt"] {
-        filter.add_pattern(pat);
+    #[cfg(target_os = "linux")]
+    {
+        let parent = window.gtk_window().map_err(|e| e.to_string())?;
+        let dialog = gtk::FileChooserNative::new(
+            Some("Select protein FASTA file"),
+            Some(&parent),
+            gtk::FileChooserAction::Open,
+            Some("Select"),
+            Some("Cancel"),
+        );
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Protein FASTA (*.faa, *.fasta, *.fa, *.fas)"));
+        for pat in ["*.faa", "*.fasta", "*.fa", "*.fas", "*.fna", "*.txt"] {
+            filter.add_pattern(pat);
+        }
+        dialog.add_filter(filter);
+        let all = gtk::FileFilter::new();
+        all.set_name(Some("All files"));
+        all.add_pattern("*");
+        dialog.add_filter(all);
+        let out = if dialog.run() == gtk::ResponseType::Accept {
+            dialog.filename().map(|p| p.to_string_lossy().into_owned())
+        } else {
+            None
+        };
+        dialog.destroy();
+        Ok(out)
     }
-    dialog.add_filter(filter);
-    let all = gtk::FileFilter::new();
-    all.set_name(Some("All files"));
-    all.add_pattern("*");
-    dialog.add_filter(all);
-    let out = if dialog.run() == gtk::ResponseType::Accept {
-        dialog.filename().map(|p| p.to_string_lossy().into_owned())
-    } else {
-        None
-    };
-    dialog.destroy();
-    Ok(out)
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        Ok(rfd::FileDialog::new()
+            .set_title("Select protein FASTA file")
+            .add_filter("Protein FASTA", &["faa", "fasta", "fa", "fas", "fna", "txt"])
+            .pick_file()
+            .map(|p| p.to_string_lossy().into_owned()))
+    }
 }
 
 #[tauri::command]
 pub fn pick_fasta_folder(window: WebviewWindow) -> Result<Option<String>, String> {
-    let parent = window.gtk_window().map_err(|e| e.to_string())?;
-    let dialog = gtk::FileChooserNative::new(
-        Some("Select folder containing FASTA files"),
-        Some(&parent),
-        gtk::FileChooserAction::SelectFolder,
-        Some("Select"),
-        Some("Cancel"),
-    );
-    let out = if dialog.run() == gtk::ResponseType::Accept {
-        dialog.filename().map(|p| p.to_string_lossy().into_owned())
-    } else {
-        None
-    };
-    dialog.destroy();
-    Ok(out)
+    #[cfg(target_os = "linux")]
+    {
+        let parent = window.gtk_window().map_err(|e| e.to_string())?;
+        let dialog = gtk::FileChooserNative::new(
+            Some("Select folder containing FASTA files"),
+            Some(&parent),
+            gtk::FileChooserAction::SelectFolder,
+            Some("Select"),
+            Some("Cancel"),
+        );
+        let out = if dialog.run() == gtk::ResponseType::Accept {
+            dialog.filename().map(|p| p.to_string_lossy().into_owned())
+        } else {
+            None
+        };
+        dialog.destroy();
+        Ok(out)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        Ok(rfd::FileDialog::new()
+            .set_title("Select folder containing FASTA files")
+            .pick_folder()
+            .map(|p| p.to_string_lossy().into_owned()))
+    }
 }
 
 #[tauri::command]
 pub fn pick_output_folder(window: WebviewWindow) -> Result<Option<String>, String> {
-    let parent = window.gtk_window().map_err(|e| e.to_string())?;
-    let dialog = gtk::FileChooserNative::new(
-        Some("Select folder"),
-        Some(&parent),
-        gtk::FileChooserAction::SelectFolder,
-        Some("Select"),
-        Some("Cancel"),
-    );
-    let out = if dialog.run() == gtk::ResponseType::Accept {
-        dialog.filename().map(|p| p.to_string_lossy().into_owned())
-    } else {
-        None
-    };
-    dialog.destroy();
-    Ok(out)
+    #[cfg(target_os = "linux")]
+    {
+        let parent = window.gtk_window().map_err(|e| e.to_string())?;
+        let dialog = gtk::FileChooserNative::new(
+            Some("Select folder"),
+            Some(&parent),
+            gtk::FileChooserAction::SelectFolder,
+            Some("Select"),
+            Some("Cancel"),
+        );
+        let out = if dialog.run() == gtk::ResponseType::Accept {
+            dialog.filename().map(|p| p.to_string_lossy().into_owned())
+        } else {
+            None
+        };
+        dialog.destroy();
+        Ok(out)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        Ok(rfd::FileDialog::new()
+            .set_title("Select folder")
+            .pick_folder()
+            .map(|p| p.to_string_lossy().into_owned()))
+    }
 }
 
 #[tauri::command]
@@ -705,24 +764,36 @@ pub fn pick_and_open_report(
     window: WebviewWindow,
     state: State<Arc<DesktopQueue>>,
 ) -> Result<Option<Value>, String> {
-    let parent = window.gtk_window().map_err(|e| e.to_string())?;
-    let dialog = gtk::FileChooserNative::new(
-        Some("Open Vydra interactive report (informe.html)"),
-        Some(&parent),
-        gtk::FileChooserAction::Open,
-        Some("Open"),
-        Some("Cancel"),
-    );
-    let filter = gtk::FileFilter::new();
-    filter.set_name(Some("HTML report (*.html)"));
-    filter.add_pattern("*.html");
-    dialog.add_filter(filter);
-    let chosen = if dialog.run() == gtk::ResponseType::Accept {
-        dialog.filename()
-    } else {
-        None
+    #[cfg(target_os = "linux")]
+    let chosen = {
+        let parent = window.gtk_window().map_err(|e| e.to_string())?;
+        let dialog = gtk::FileChooserNative::new(
+            Some("Open Vydra interactive report (informe.html)"),
+            Some(&parent),
+            gtk::FileChooserAction::Open,
+            Some("Open"),
+            Some("Cancel"),
+        );
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("HTML report (*.html)"));
+        filter.add_pattern("*.html");
+        dialog.add_filter(filter);
+        let c = if dialog.run() == gtk::ResponseType::Accept {
+            dialog.filename()
+        } else {
+            None
+        };
+        dialog.destroy();
+        c
     };
-    dialog.destroy();
+    #[cfg(not(target_os = "linux"))]
+    let chosen = {
+        let _ = window;
+        rfd::FileDialog::new()
+            .set_title("Open Vydra interactive report (informe.html)")
+            .add_filter("HTML report", &["html"])
+            .pick_file()
+    };
     if let Some(path) = chosen {
         let tok = next_run_id(now_epoch());
         let title = path

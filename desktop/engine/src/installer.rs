@@ -22,7 +22,11 @@ impl Default for VydraSettings {
 }
 
 pub fn home_dir() -> PathBuf {
-    PathBuf::from(env::var("HOME").unwrap_or_else(|_| ".".to_string()))
+    PathBuf::from(
+        env::var("HOME")
+            .or_else(|_| env::var("USERPROFILE"))
+            .unwrap_or_else(|_| ".".to_string()),
+    )
 }
 
 pub fn default_storage_dir() -> PathBuf {

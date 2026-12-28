@@ -1,0 +1,32 @@
+name: Build Native Vydra (Linux & Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build vydra-engine & vydra-server (Windows)
+        working-directory: desktop/engine
+        run: cargo build --release --bin vydra-engine --bin vydra-server
+      - name: Build vydra-lab Desktop (Windows)
+        working-directory: desktop
+        run: cargo build --release
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/vydra-windows-x86_64 | Out-Null
+          Copy-Item desktop/target/release/vydra-lab.exe dist/vydra-windows-x86_64/vydra-desktop.exe
+          Copy-Item desktop/engine/target/release/vydra-server.exe dist/vydra-windows-x86_64/
+          Copy-Item desktop/engine/target/release/vydra-engine.exe dist/vydra-windows-x86_64/
+          Compress-Archive -Path dist/vydra-windows-x86_64 -DestinationPath vydra-windows-x86_64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vydra-windows-x86_64
+          path: vydra-windows-x86_64.zip

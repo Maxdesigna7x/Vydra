@@ -9,6 +9,16 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
+#[derive(Debug, Clone, Copy)]
+pub struct EmbedProgress {
+    pub done_seqs: usize,
+    pub total_seqs: usize,
+    pub done_chunks: usize,
+    pub total_chunks: usize,
+    pub seqs_per_sec: f64,
+    pub progress: f32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncoderKind {
     Esm2_8M,
@@ -255,6 +265,15 @@ impl OnnxEncoder {
         records: &[SequenceRecord],
         max_batch_override: Option<usize>,
     ) -> Result<Vec<Vec<f32>>, String> {
+        self.embed_records_with_progress(records, max_batch_override, None)
+    }
+
+    pub fn embed_records_with_progress(
+        &mut self,
+        records: &[SequenceRecord],
+        max_batch_override: Option<usize>,
+        mut on_progress: Option<&mut dyn FnMut(EmbedProgress)>,
+    ) -> Result<Vec<Vec<f32>>, String> {
         struct ChunkItem {
             rec_idx: usize,
             aa_len: usize,
@@ -262,8 +281,10 @@ impl OnnxEncoder {
             pad_id: i64,
         }
         let mut items = Vec::new();
+        let mut remaining_chunks = vec![0usize; records.len()];
         for (rec_idx, rec) in records.iter().enumerate() {
             let chunks = chunk_sequence(&rec.sequence, self.kind.max_len(), self.kind.overlap());
+            remaining_chunks[rec_idx] = chunks.len();
             for ch in chunks {
                 let aa_len = ch.len();
                 let (tokens, pad_id) = self.tokenize_chunk(&ch)?;
@@ -276,6 +297,21 @@ impl OnnxEncoder {
             }
         }
         items.sort_by_key(|it| it.tokens.len());
+        let total_seqs = records.len();
+        let total_chunks = items.len();
+        let mut done_seqs = 0usize;
+        let mut done_chunks = 0usize;
+        let t_embed = std::time::Instant::now();
+        if let Some(cb) = on_progress.as_deref_mut() {
+            cb(EmbedProgress {
+                done_seqs: 0,
+                total_seqs,
+                done_chunks: 0,
+                total_chunks,
+                seqs_per_sec: 0.0,
+                progress: 0.0,
+            });
+        }
 
         let mut acc: Vec<Vec<Vec<f32>>> = (0..records.len()).map(|_| Vec::new()).collect();
         let mut cursor = 0usize;
@@ -353,8 +389,36 @@ impl OnnxEncoder {
                         let dim = shape[1] as usize;
                         for (row, it) in slice.iter().enumerate() {
                             acc[it.rec_idx].push(data[row * dim..(row + 1) * dim].to_vec());
+                            if remaining_chunks[it.rec_idx] > 0 {
+                                remaining_chunks[it.rec_idx] -= 1;
+                                if remaining_chunks[it.rec_idx] == 0 {
+                                    done_seqs += 1;
+                                }
+                            }
                         }
                         cursor += take;
+                        done_chunks += take;
+                        if let Some(cb) = on_progress.as_deref_mut() {
+                            let dt = t_embed.elapsed().as_secs_f64().max(1e-3);
+                            // Effective sequences completed (fractional for long multi-chunk seqs so speed is smooth)
+                            let frac_seqs = if total_chunks > 0 {
+                                (done_chunks as f64 / total_chunks as f64) * (total_seqs as f64)
+                            } else {
+                                done_seqs as f64
+                            };
+                            cb(EmbedProgress {
+                                done_seqs,
+                                total_seqs,
+                                done_chunks,
+                                total_chunks,
+                                seqs_per_sec: frac_seqs / dt,
+                                progress: if total_chunks > 0 {
+                                    (done_chunks as f32 / total_chunks as f32).clamp(0.0, 1.0)
+                                } else {
+                                    1.0
+                                },
+                            });
+                        }
                     }
                     Err(e) => {
                         let msg = e.to_string();
