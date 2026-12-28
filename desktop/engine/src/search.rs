@@ -181,6 +181,125 @@ impl NpyMatrix {
         final_best.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         final_best
     }
+
+    /// Batched exact top-k inner-product search over rows [start..end).
+    /// Converts each f16 bank row ONCE into an L1-hot f32 buffer and dots it against all queries
+    /// (in tiles of 64 queries) using Rayon parallelism across bank chunks.
+    pub fn search_slice_topk_batch(
+        &self,
+        queries: &[&[f32]],
+        start: usize,
+        end: usize,
+        k: usize,
+    ) -> Vec<Vec<(f32, usize)>> {
+        let num_q = queries.len();
+        if num_q == 0 {
+            return Vec::new();
+        }
+        if num_q == 1 {
+            return vec![self.search_slice_topk(queries[0], start, end, k)];
+        }
+        let dim = self.cols;
+        let n = end.saturating_sub(start);
+        if n == 0 || k == 0 {
+            return vec![Vec::new(); num_q];
+        }
+        let k = k.min(n);
+        let chunk_rows = 2048usize;
+        let num_chunks = (n + chunk_rows - 1) / chunk_rows;
+        let mut results: Vec<Vec<(f32, usize)>> = vec![Vec::new(); num_q];
+
+        // Process queries in L2-friendly tiles of 64 so all queries stay hot in cache
+        let tile_size = 64usize;
+        for q_base in (0..num_q).step_by(tile_size) {
+            let q_end = (q_base + tile_size).min(num_q);
+            let tile_q = &queries[q_base..q_end];
+            let tlen = tile_q.len();
+
+            let partials: Vec<Vec<Vec<(f32, usize)>>> = (0..num_chunks)
+                .into_par_iter()
+                .map(|c| {
+                    let c_start = start + c * chunk_rows;
+                    let c_end = (c_start + chunk_rows).min(end);
+                    let mut bests: Vec<Vec<(f32, usize)>> =
+                        (0..tlen).map(|_| Vec::with_capacity(k + 1)).collect();
+                    let mut row_buf = vec![0.0f32; dim];
+
+                    match self.dtype {
+                        VectorDtype::F16 => {
+                            let data = self.as_f16_slice();
+                            for r in c_start..c_end {
+                                let src = &data[r * dim..(r + 1) * dim];
+                                for (dst, &v) in row_buf.iter_mut().zip(src.iter()) {
+                                    *dst = v.to_f32();
+                                }
+                                let local_idx = r - start;
+                                for (qi, q) in tile_q.iter().enumerate() {
+                                    let score = dot_f32(&row_buf, q);
+                                    insert_topk(&mut bests[qi], (score, local_idx), k);
+                                }
+                            }
+                        }
+                        VectorDtype::F32 => {
+                            let data = self.as_f32_slice();
+                            for r in c_start..c_end {
+                                let row = &data[r * dim..(r + 1) * dim];
+                                let local_idx = r - start;
+                                for (qi, q) in tile_q.iter().enumerate() {
+                                    let score = dot_f32(row, q);
+                                    insert_topk(&mut bests[qi], (score, local_idx), k);
+                                }
+                            }
+                        }
+                    }
+                    bests
+                })
+                .collect();
+
+            for qi in 0..tlen {
+                let mut merged: Vec<(f32, usize)> = Vec::with_capacity(k + 1);
+                for chunk_bests in &partials {
+                    for &item in &chunk_bests[qi] {
+                        insert_topk(&mut merged, item, k);
+                    }
+                }
+                merged.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                results[q_base + qi] = merged;
+            }
+        }
+        results
+    }
+}
+
+#[inline]
+fn dot_f32(a: &[f32], b: &[f32]) -> f32 {
+    let dim = a.len();
+    let mut acc0 = 0.0f32;
+    let mut acc1 = 0.0f32;
+    let mut acc2 = 0.0f32;
+    let mut acc3 = 0.0f32;
+    let mut acc4 = 0.0f32;
+    let mut acc5 = 0.0f32;
+    let mut acc6 = 0.0f32;
+    let mut acc7 = 0.0f32;
+    let mut j = 0;
+    while j + 8 <= dim {
+        acc0 += a[j] * b[j];
+        acc1 += a[j + 1] * b[j + 1];
+        acc2 += a[j + 2] * b[j + 2];
+        acc3 += a[j + 3] * b[j + 3];
+        acc4 += a[j + 4] * b[j + 4];
+        acc5 += a[j + 5] * b[j + 5];
+        acc6 += a[j + 6] * b[j + 6];
+        acc7 += a[j + 7] * b[j + 7];
+        j += 8;
+    }
+    let mut sum = ((acc0 + acc1) + (acc2 + acc3)) + ((acc4 + acc5) + (acc6 + acc7));
+    while j < dim {
+        sum += a[j] * b[j];
+        j += 1;
+    }
+    sum
 }
 
 #[inline]
@@ -304,6 +423,29 @@ impl PrototypeBank {
             .map(|(score, local_idx)| {
                 let global_idx = sl.start + local_idx;
                 (score, self.cluster_ids[global_idx], self.seq_ids[global_idx].clone())
+            })
+            .collect()
+    }
+
+    pub fn search_class_batch(
+        &self,
+        class_name: &str,
+        queries: &[&[f32]],
+        k: usize,
+    ) -> Vec<Vec<(f32, i32, String)>> {
+        let Some(sl) = self.slices.get(class_name) else {
+            return vec![Vec::new(); queries.len()];
+        };
+        let batch_hits = self.matrix.search_slice_topk_batch(queries, sl.start, sl.end, k);
+        batch_hits
+            .into_iter()
+            .map(|hits| {
+                hits.into_iter()
+                    .map(|(score, local_idx)| {
+                        let global_idx = sl.start + local_idx;
+                        (score, self.cluster_ids[global_idx], self.seq_ids[global_idx].clone())
+                    })
+                    .collect()
             })
             .collect()
     }

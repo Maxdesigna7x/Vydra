@@ -324,29 +324,37 @@ impl VydraCascadeEngine {
                 if !struct_idx.is_empty() {
                     let m6 = self.predict_batch(MODEL_NAMES[5], &embeddings, &struct_idx)?;
                     self.ensure_struct_bank()?;
+                    let mut by_class: HashMap<String, Vec<usize>> = HashMap::new();
                     for (&i, (lbl, cf)) in struct_idx.iter().zip(m6) {
                         paths[i].push(lbl.clone());
                         confs[i].insert("M6".to_string(), cf);
                         cluster_branch[i] = "structural".to_string();
                         cluster_dataset_type[i] = "structural".to_string();
                         cluster_class[i] = lbl.clone();
-                        let hits = self.struct_bank.as_ref().unwrap().search_class(&lbl, &embeddings[i], 5);
-                        for (rank, (sim, cid, sid)) in hits.into_iter().enumerate() {
-                            let meta = self
-                                .metadata
-                                .get_prototype_metadata("structural", &lbl, &sid)
-                                .ok()
-                                .flatten()
-                                .unwrap_or_default();
-                            neighbors_all[i].push(NeighborRecord {
-                                rank: rank + 1,
-                                seq_id: sid,
-                                cluster_id: cid,
-                                similarity: sim,
-                                class_name: lbl.clone(),
-                                dataset_type: "structural".to_string(),
-                                metadata: meta,
-                            });
+                        by_class.entry(lbl).or_default().push(i);
+                    }
+                    let bank = self.struct_bank.as_ref().unwrap();
+                    for (lbl, idxs) in by_class {
+                        let q_vecs: Vec<&[f32]> = idxs.iter().map(|&i| embeddings[i].as_slice()).collect();
+                        let batch_hits = bank.search_class_batch(&lbl, &q_vecs, 5);
+                        for (i, hits) in idxs.into_iter().zip(batch_hits) {
+                            for (rank, (sim, cid, sid)) in hits.into_iter().enumerate() {
+                                let meta = self
+                                    .metadata
+                                    .get_prototype_metadata("structural", &lbl, &sid)
+                                    .ok()
+                                    .flatten()
+                                    .unwrap_or_default();
+                                neighbors_all[i].push(NeighborRecord {
+                                    rank: rank + 1,
+                                    seq_id: sid,
+                                    cluster_id: cid,
+                                    similarity: sim,
+                                    class_name: lbl.clone(),
+                                    dataset_type: "structural".to_string(),
+                                    metadata: meta,
+                                });
+                            }
                         }
                     }
                 }
@@ -357,11 +365,11 @@ impl VydraCascadeEngine {
                         cluster_branch[i] = "non_structural".to_string();
                         cluster_dataset_type[i] = "non_structural".to_string();
                         cluster_class[i] = "phage_non_struct".to_string();
-                        let hits = self.non_struct_bank.as_ref().unwrap().search_class(
-                            "phage_non_struct",
-                            &embeddings[i],
-                            5,
-                        );
+                    }
+                    let bank = self.non_struct_bank.as_ref().unwrap();
+                    let q_vecs: Vec<&[f32]> = non_struct_idx.iter().map(|&i| embeddings[i].as_slice()).collect();
+                    let batch_hits = bank.search_class_batch("phage_non_struct", &q_vecs, 5);
+                    for (&i, hits) in non_struct_idx.iter().zip(batch_hits) {
                         for (rank, (sim, cid, sid)) in hits.into_iter().enumerate() {
                             let meta = self
                                 .metadata

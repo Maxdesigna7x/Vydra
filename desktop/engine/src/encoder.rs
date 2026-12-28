@@ -31,13 +31,23 @@ impl EncoderKind {
     }
 
     /// Relative activation memory multiplier compared to ProstT5 (1.0).
-    /// Calibrated from attention heads x layers x hidden dim.
+    /// Calibrated for FP16 + fused MultiHeadAttention (Flash/FMHA) on GPU.
     fn activation_scale(self) -> f64 {
         match self {
             EncoderKind::ProstT5 => 1.00,
-            EncoderKind::Esm2_150M => 0.42,
-            EncoderKind::Esm2_35M => 0.22,
-            EncoderKind::Esm2_8M => 0.10,
+            EncoderKind::Esm2_150M => 0.28,
+            EncoderKind::Esm2_35M => 0.14,
+            EncoderKind::Esm2_8M => 0.07,
+        }
+    }
+
+    /// Target token budget per batch on a 12 GiB GPU (scaled by VRAM).
+    fn gpu_token_budget(self) -> usize {
+        match self {
+            EncoderKind::Esm2_8M => 49_152,
+            EncoderKind::Esm2_35M => 36_864,
+            EncoderKind::Esm2_150M => 24_576,
+            EncoderKind::ProstT5 => 12_288,
         }
     }
 }
@@ -76,12 +86,12 @@ pub fn memory_aware_batch_size(
 
     if mem.is_gpu {
         let base_cap = match bucket_max_len {
-            0..=128 => 128.0,
-            129..=256 => 64.0,
-            257..=512 => 32.0,
-            513..=1024 => 12.0,
-            1025..=1536 => 6.0,
-            _ => 4.0,
+            0..=128 => 192.0,
+            129..=256 => 96.0,
+            257..=512 => 48.0,
+            513..=1024 => 24.0,
+            1025..=1536 => 10.0,
+            _ => 6.0,
         };
         let vram_scale = (mem.total_bytes as f64 / (11.63 * (1u64 << 30) as f64)).max(0.25);
         let arch_boost = (1.0 / kind.activation_scale()).clamp(1.0, 4.0);
@@ -269,39 +279,64 @@ impl OnnxEncoder {
 
         let mut acc: Vec<Vec<Vec<f32>>> = (0..records.len()).map(|_| Vec::new()).collect();
         let mut cursor = 0usize;
-        let bin_width = 128usize;
-        // Learned OOM ceiling propagates to equal/longer buckets so we never repeat the same OOM.
+        // Query live VRAM/RAM once upfront (avoids ~25ms nvidia-smi stall per bucket).
+        let mem = self.live_memory();
+        let vram_scale = if mem.is_gpu {
+            (mem.total_bytes as f64 / (11.63 * (1u64 << 30) as f64)).max(0.25)
+        } else {
+            1.0
+        };
+        let token_budget: usize = if mem.is_gpu {
+            ((self.kind.gpu_token_budget() as f64 * vram_scale).round() as usize).max(2048)
+        } else {
+            4096
+        };
+        // Learned OOM ceiling propagates to equal/longer batches so we never repeat the same OOM.
         let mut learned_ceiling: Option<usize> = None;
 
         while cursor < items.len() {
-            let first_len = items[cursor].aa_len;
-            let mut bucket_end = cursor;
-            while bucket_end < items.len() && items[bucket_end].aa_len <= first_len + bin_width {
-                bucket_end += 1;
-            }
-            let bucket_max_len = items[bucket_end - 1].aa_len;
-            let mem = self.live_memory();
-            let mut active_batch = memory_aware_batch_size(
+            let first_t = items[cursor].tokens.len();
+            // Keep padding overhead tight (< ~12% slack) while packing sorted lengths up to token_budget.
+            let max_pad_slack = (first_t / 8).clamp(16, 64);
+            let max_allowed_t = first_t + max_pad_slack;
+
+            let max_batch_here = memory_aware_batch_size(
                 self.kind,
-                bucket_max_len,
+                items[cursor].aa_len,
                 mem,
                 max_batch_override,
                 learned_ceiling,
-            )
-            .min(bucket_end - cursor);
+            );
 
-            while cursor < bucket_end {
-                let take = active_batch.min(bucket_end - cursor);
+            let mut planned = 1usize;
+            while cursor + planned < items.len() && planned < max_batch_here {
+                let next_t = items[cursor + planned].tokens.len();
+                if next_t > max_allowed_t {
+                    break;
+                }
+                if (planned + 1) * next_t > token_budget {
+                    break;
+                }
+                planned += 1;
+            }
+
+            let mut active_batch = planned;
+            let batch_end = cursor + planned;
+
+            while cursor < batch_end {
+                let take = active_batch.min(batch_end - cursor);
                 let slice = &items[cursor..cursor + take];
                 let max_t = slice.iter().map(|it| it.tokens.len()).max().unwrap_or(1);
                 let mut flat_ids = Vec::with_capacity(take * max_t);
                 let mut flat_mask = Vec::with_capacity(take * max_t);
                 for it in slice {
                     flat_ids.extend_from_slice(&it.tokens);
-                    flat_mask.extend(std::iter::repeat(1i64).take(it.tokens.len()));
+                    flat_mask.resize(flat_mask.len() + it.tokens.len(), 1i64);
                     let pad_n = max_t - it.tokens.len();
-                    flat_ids.extend(std::iter::repeat(it.pad_id).take(pad_n));
-                    flat_mask.extend(std::iter::repeat(0i64).take(pad_n));
+                    if pad_n > 0 {
+                        flat_ids.resize(flat_ids.len() + pad_n, it.pad_id);
+                        flat_mask.resize(flat_mask.len() + pad_n, 0i64);
+                    }
                 }
 
                 let ids_t = Tensor::from_array(([take, max_t], flat_ids)).map_err(|e| e.to_string())?;
@@ -335,7 +370,7 @@ impl OnnxEncoder {
                                 / (1024 * 1024);
                             return Err(format!(
                                 "Insufficient memory even for batch=1 at {} aa ({} free MiB): {}",
-                                bucket_max_len, free_mib, msg
+                                max_t, free_mib, msg
                             ));
                         }
                         active_batch = (take / 2).max(1);
@@ -345,8 +380,8 @@ impl OnnxEncoder {
                                 .unwrap_or(active_batch),
                         );
                         eprintln!(
-                            "OOM avoided at len<={} aa: backing off batch {} -> {} (ceiling recorded)",
-                            bucket_max_len, take, active_batch
+                            "OOM avoided at len<={} tok: backing off batch {} -> {} (ceiling recorded)",
+                            max_t, take, active_batch
                         );
                     }
                 }
