@@ -3,16 +3,16 @@
   <h1>Vydra</h1>
   <p><strong>Classify protein sequences and inspect the biological evidence behind their predictions.</strong></p>
   <p><a href="README.md">English</a> · <a href="README.es.md">Español</a> · <a href="https://github.com/Maxdesigna7x/Vydra/issues">Report a problem</a></p>
-  <p>Local browser interface · CPU or NVIDIA GPU · Interactive reports · CSV and FASTA exports</p>
+  <p>Native Rust Desktop &amp; Web Server · CPU or NVIDIA GPU · Interactive reports · CSV and FASTA exports</p>
 </div>
 
 Vydra analyzes **amino-acid sequences** in protein FASTA files. It distinguishes cellular and viral proteins, separates bacteriophages from eukaryotic viruses, and predicts ten structural components of phages. For phage proteins, it also retrieves nearby reference proteins and their annotations so you can inspect the evidence.
 
 **Research software:** predictions and reference annotations support biological interpretation. They do not establish a query's species, host, or experimentally confirmed function.
 
-[Download Vydra Desktop for Windows or Linux](https://github.com/Maxdesigna7x/Vydra/releases/latest) · [Install from source](#install-once) · [Run the interface](#analyze-your-proteins) · [Read the results](#understand-the-results) · [Export proteins](#filter-and-export) · [Troubleshooting](#troubleshooting)
+[Download Vydra v0.4.0 (Latest Release)](https://github.com/Maxdesigna7x/Vydra/releases/latest) · [Quick install](#install-once) · [Run the interface](#analyze-your-proteins) · [Web Server](#web-server-mode) · [Read the results](#understand-the-results) · [Export proteins](#filter-and-export) · [Troubleshooting](#troubleshooting)
 
-**Choose an embedding model.** The interface selects ESM‑2 150M when installed. You can also choose ProstT5, ESM‑2 8M, or ESM‑2 35M. The CLI defaults to ProstT5 and accepts `--model` to select a profile. See [model sizes, GPU throughput and installation](docs/MODEL_PROFILES.md) for each profile and the shared MMseqs2 M4 reference.
+**Choose an embedding model.** Vydra defaults to **ESM‑2 150M** (FP16 + fused FlashAttention ONNX, ~1.1 GB total profile). You can also install **ESM‑2 35M** (~640 MB), **ESM‑2 8M** (~540 MB), or **ProstT5 Encoder fp16** (~3.6 GB) directly from the built-in **Models &amp; installation** view (hosted on Hugging Face: [`RandyA7X/Vydra-models`](https://huggingface.co/RandyA7X/Vydra-models)). All profiles share the compact `vydra_metadata.sqlite` database and bundled **MMseqs2** M4 reference (~82 MB).
 
 ## What you receive
 
@@ -29,89 +29,72 @@ All inference runs on your computer. Internet access is needed only to obtain so
 
 ## Before you start
 
-- **Input:** protein FASTA files containing amino acids. DNA/RNA must first be translated with a suitable gene-prediction workflow; Vydra does not translate nucleotide sequences.
-- **Platform:** Linux is the validated local runtime. Other operating systems have not been validated.
-- **Software:** Git and [Conda](https://docs.conda.io/projects/conda/en/stable/user-guide/install/index.html). Conda creates an isolated environment containing Vydra's dependencies. You do not need to install Python packages individually.
-- **Storage:** plan for about 25 GB free for software, models, and small runs; large inputs and reports require extra space.
+- **Input:** protein FASTA files containing amino acids (`.faa`, `.fasta`, `.fa`, `.fas`). DNA/RNA must first be translated with a gene-prediction workflow; Vydra does not translate nucleotide sequences.
+- **Zero Python / Conda required (v0.4.0+):** Vydra Desktop (`vydra-desktop`), Web Server (`vydra-server`), and CLI (`vydra-engine`) run natively in **Rust + ONNX Runtime + bundled MMseqs2**.
+- **Storage:** ~110 MB compressed bundle + ~82 MB shared SQLite/M4 reference + your chosen model(s) (~1.1 GB for the recommended `ESM-2 150M` profile; ~3.6 GB if you also install `ProstT5`).
 
-| Execution | Environment | Hardware guidance |
-|---|---|---|
-| CPU | `vydra-cpu` | No GPU needed; slower inference. |
-| NVIDIA GPU | `vydra` | CUDA support required; validated on RTX 3060 with 12 GB VRAM. This environment can also use CPU. |
-| Viewing a saved report | No Conda environment needed | A modern browser; memory needs grow with report size. |
+| Execution | Hardware guidance |
+|---|---|
+| CPU | No GPU needed; runs natively with multi-threaded ONNX Runtime and Rayon. |
+| NVIDIA GPU | Automatic CUDA acceleration with FP16 Tensor Cores, fused 1D-FlashAttention, token-budget batching, and automatic OOM backoff (validated on RTX 3060 12 GB). |
+| Viewing a saved report | Built directly into Vydra or open `informe.html` offline in any modern browser. |
 
-**32 GB RAM is recommended.** 16 GB is an estimated practical minimum for small inputs with batch size 1, not a certified minimum. Longer proteins and larger inputs may require more. See the [CPU/GPU validation and RAM measurements](docs/CPU_GPU_VALIDATION.md).
+**16 GB RAM** is comfortable for typical runs; **32 GB RAM** is recommended for very large datasets or `ProstT5` on CPU.
 
 ## Install once
 
-For Desktop, download the installer and follow its setup assistant. The steps below set up the standalone browser interface and CLI. [Desktop downloads](https://github.com/Maxdesigna7x/Vydra/releases/latest) · [Desktop setup guide](desktop/README.md)
+### Native Linux (Recommended — v0.4.0)
 
-Open a terminal and clone the repository:
+Download `vydra-0.4.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/Maxdesigna7x/Vydra/releases/latest), extract, and run the installer:
 
+```bash
+tar -xzf vydra-0.4.0-linux-x86_64.tar.gz
+cd vydra-0.4.0-linux-x86_64
+./install.sh
+```
+
+Then launch the Desktop app (`vydra-desktop` or **Vydra** from your app menu). On first launch, the built-in **Models &amp; installation** assistant lets you pick your storage folder and download the core metadata + your chosen ONNX model(s) from Hugging Face.
+
+<details>
+<summary><strong>Build from source (Rust) or run Legacy Python / Conda runtime</strong></summary>
+
+**Build native Rust binaries from source:**
 ```bash
 git clone https://github.com/Maxdesigna7x/Vydra.git
-cd Vydra
+cd Vydra/desktop/engine && cargo build --release --bin vydra-engine --bin vydra-server
+cd .. && cargo build --release
 ```
 
-Choose **one** environment:
-
-<details>
-<summary><strong>CPU installation — no NVIDIA GPU required</strong></summary>
-
+**Legacy Python / Conda CLI (`vydra_core/`):**
 ```bash
-conda env create -f environment-cpu.yml
-conda activate vydra-cpu
-```
-
-</details>
-
-<details>
-<summary><strong>NVIDIA GPU installation</strong></summary>
-
-```bash
-conda env create -f environment.yml
+conda env create -f environment.yml   # or environment-cpu.yml
 conda activate vydra
-```
-
-</details>
-
-Install MMseqs2 for the standalone workflow and make it available on PATH. With the Conda environment active, download the models and check the installation. [MMseqs2 setup](docs/MODEL_PROFILES.md#install-and-use)
-
-```bash
-./vydra download-artifacts
-./vydra download-model
-python -m pip install zstandard
-python scripts/install_model_profile.py prostt5
 ./vydra doctor
 ```
 
-The classifier weights and reference annotations are included in the repository. The two large reference banks are downloaded separately, about 1.6 GB combined; the pinned ProstT5 encoder requires about 5.3 GB. Downloads are reused in later runs. Do not install CPU and GPU FAISS variants together in one environment.
+</details>
 
 ## Analyze your proteins
 
-[Connect a local MCP client](docs/MCP.md).
+Vydra Desktop (`vydra-desktop`) and Vydra Web Server (`vydra-server`) share the **exact same minimalist interface**:
 
-After installation, open a terminal in the repository folder and start the interface. The launcher activates Conda for you:
+![Vydra unified minimalist interface showing Runs queue and completed report](docs/images/local-gui-dark.png)
+
+1. Click **New task** to open the processing view — drop a FASTA file, pick a local file/folder, or paste protein sequences directly.
+2. Select an installed **Model** (`esm2-150m` by default) and **Device** (`Automatic`, `CUDA`, or `CPU`), plus an optional output folder (Desktop).
+3. Click **Start processing**. Vydra returns to **Runs**, where the active task shows live encoder progress (`done / total seqs`, `%`, `seq/s`, and elapsed time) and additional tasks wait cleanly in a FIFO queue with **Cancel** support.
+4. Click **Report** on any completed run to inspect the interactive scientific `informe.html` directly inside Vydra (with an **Open in browser** button and `Esc` to return).
+5. Use **Models** in the header anytime to change your installation folder or download additional ONNX models.
+
+### Web Server Mode
+
+Run Vydra as a standalone 24/7 HTTP server on any Linux machine (zero Python/Conda):
 
 ```bash
-# NVIDIA/GPU environment, also capable of CPU inference
-./run_vydra_ui.sh
-
-# CPU-only environment
-VYDRA_CONDA_ENV=vydra-cpu ./run_vydra_ui.sh
+vydra-server --host 0.0.0.0 --port 8732
 ```
 
-![Vydra run queue in the shared browser and Desktop interface](docs/images/local-gui-dark.png)
-
-1. Open **New task** and select a **protein FASTA file** or a **folder**. Folders are searched recursively; keeping one file per sample preserves sample provenance.
-2. Choose a **new or empty output folder outside the input folder**.
-3. Keep **Generate inference report** enabled. Automatic device selection uses a compatible GPU when available, otherwise CPU.
-4. Click **Start task** or **Add to queue**. The active card shows progress, elapsed time and an estimate for the current stage.
-5. Click **Report** on a completed run to open its results. You can also open the saved `informe_inferencia/informe.html` directly in a browser.
-
-**Keep the server terminal open.** Closing the browser tab leaves inference running; Ctrl+C in the terminal stops the server and its active run. Cancellation keeps checkpoints for **Resume run**.
-
-The interface and report are currently in English. The CLI offers English and Spanish messages. Advanced settings include batch size, device, model-download permission, and report generation. **Check installation** is optional; models are used locally without pressing it.
+Open `http://<server-ip>:8732/` in any browser. A ready-to-use `systemd` user unit is provided in [`web/server/vydra-server.service`](web/server/vydra-server.service) (see [`web/server/README.md`](web/server/README.md)).
 
 ## Understand the results
 

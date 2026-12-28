@@ -1,11 +1,12 @@
 # Changelog
 
-## Desktop 0.4.0 (Native Rust + Tauri + ONNX Runtime) — 2026-12-27
+## v0.4.0 (Native Rust + Tauri + ONNX Runtime + Web Server) — 2026-12-28
 
-- Replaced the Electron desktop wrapper with the native **Rust + Tauri + ONNX Runtime** application (`desktop/`, including `desktop/engine/`).
+- Replaced the Electron desktop wrapper with the native **Rust + Tauri + ONNX Runtime** application (`desktop/`, including `desktop/engine/`), plus standalone native HTTP server (`vydra-server` + `systemd` service).
+- Unified minimalist 3-view UI shared byte-for-byte between Desktop and Web Server (`Runs` with live encoder progress `done/total seqs`, `%`, `seq/s`, `New task`, `Models & installation` wizard, and in-app scientific `informe.html` viewer).
+- Upgraded ESM-2 ONNX encoders (`esm2-150m` default, `35m`, `8m`) to **FP16 + fused 1D-FlashAttention (`com.microsoft::MultiHeadAttention`)** (50% smaller, 3.4x–3.9x faster on GPU, 1.37x faster on CPU), plus dynamic token-budget batching, single VRAM probe, automatic OOM backoff, and L1-tiled batched prototype search.
+- Native Rust `informe.html` report generator (~1 ms) with 100% visual parity to the original scientific report and embedded offline FASTA/CSV exports.
 - Moved the previous Electron app to `legacy/desktop_electron/` and kept `vydra_core/` as the legacy Python runtime / research reference.
-- Native engine runs ESM-2 (`esm2-150m` default, `35m`, `8m`) and ProstT5 encoders via ONNX Runtime (CPU + CUDA GPU with VRAM-aware length-bucketed OOM backoff), M4 via bundled MMseqs2 with cached target DB, phage exact Top-5 search over `.fp16.npy` banks, and unified 4-table `vydra_metadata.sqlite` (`zlib` + `zdict`).
-- Added reproducible conversion/export scripts (`scripts/build_compact_runtime_artifacts.py`, `scripts/export_onnx_models.py`, `scripts/setup_vydra.py`) and Hugging Face distribution guide (`docs/HUGGINGFACE_UPLOAD_GUIDE.md`).
 
 ## Unreleased
 
